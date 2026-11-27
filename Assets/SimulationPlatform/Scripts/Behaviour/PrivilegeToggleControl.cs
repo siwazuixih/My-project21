@@ -60,34 +60,29 @@ public class PrivilegeToggleControl : MonoBehaviour
 
     public void InitPrivilege(Account account)
     {
-        if (account == null || account.PrivilegeList == null)
-        {
-            return;
-        }
-
         if (UserManageToggle != null)
         {
-            UserManageToggle.isOn = account.PrivilegeList.Contains(Privilege.Module_Account);
+            UserManageToggle.isOn = account?.PrivilegeList?.Contains(Privilege.Module_Account) == true;
         }
         if (OperationLogToggle != null)
         {
-            OperationLogToggle.isOn = account.PrivilegeList.Contains(Privilege.Module_Log);
+            OperationLogToggle.isOn = account?.PrivilegeList?.Contains(Privilege.Module_Log) == true;
         }
         if (ProjectManageToggle != null)
         {
-            ProjectManageToggle.isOn = account.PrivilegeList.Contains(Privilege.Module_Project);
+            ProjectManageToggle.isOn = account?.PrivilegeList?.Contains(Privilege.Module_Project) == true;
         }
         if (SimulationToggle != null)
         {
-            SimulationToggle.isOn = account.PrivilegeList.Contains(Privilege.Module_Simulation);
+            SimulationToggle.isOn = account?.PrivilegeList?.Contains(Privilege.Module_Simulation) == true;
         }
         if (RealRunToggle != null)
         {
-            RealRunToggle.isOn = account.PrivilegeList.Contains(Privilege.Module_RealRun);
+            RealRunToggle.isOn = account?.PrivilegeList?.Contains(Privilege.Module_RealRun) == true;
         }
         if (ModelManageToggle != null)
         {
-            ModelManageToggle.isOn = account.PrivilegeList.Contains(Privilege.Menu_Model);
+            ModelManageToggle.isOn = account?.PrivilegeList?.Contains(Privilege.Menu_Model) == true;
         }
     }
 }

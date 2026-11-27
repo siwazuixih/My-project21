@@ -79,7 +79,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='servo-driver-smoke-') as directory, FakeDriver() as driver:
         temporary=Path(directory)
         for name in ('servo_tcp_client_fault_control_v26_28Nm_abnormal_stop_only.py',
-                     'servo_contact_cycle.py','contact_session.py','unity_robot_client.py','cr10af_hybrid_x.py','cr10af_exit_optimized.py'):
+                     'servo_contact_cycle.py','contact_session.py','unity_robot_client.py','cr10af_hybrid_x.py','cr10af_exit_optimized.py', 'compliant_controller.py', 'compliance_profile.py',
+                     'compliance_config.json', 'contact_plan.py', 'assembly_workflow.py'):
             shutil.copy2(ROOT/'ExternalCode'/name,temporary/name)
         bridge,curve=port(),port()
         env=dict(os.environ,SERVO_UNITY_EMBEDDED_MODE='1',SERVO_SIMULATION_ONLY='0',
@@ -93,7 +94,7 @@ def main():
             try:
                 def status(): return command(bridge,'status')
                 ready=wait_until(lambda:(lambda r:r if r.get('live_speed')==0 and r.get('tool_connected') else None)(status()))
-                assert ready['contact_api_version']==5 and ready['tool_io']['feedback_frames']>0,ready
+                assert ready['contact_api_version']==6 and ready['tool_io']['feedback_frames']>0,ready
                 assert ready['tool_io']['framing_rejects']>0,ready
                 assert command(bridge,'forward')['ok']
                 done=wait_until(lambda:(lambda r:r if r['state']=='OK' and not r['result_processing'] and not r['operation_busy'] else None)(status()),15)

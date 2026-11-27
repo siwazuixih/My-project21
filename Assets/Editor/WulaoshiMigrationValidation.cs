@@ -35,6 +35,15 @@ public static class WulaoshiMigrationValidation
             Require(detail != null && detail.StepItemPrefab != null && detail.TableContent != null && detail.BackBtn != null, "detail bindings");
             Require(list.TableContent.GetComponentInParent<ScrollRect>(true).horizontal, "narrow display horizontal scroll");
             Require(list.TableContent.GetComponentInParent<ScrollRect>(true).verticalScrollbar != null, "vertical scrollbar");
+            Require(list.TableContent.GetComponentInParent<ScrollRect>(true).horizontalScrollbar != null, "visible horizontal scroll control");
+            Require(list.TableContent.GetComponentInParent<ScrollRect>(true).verticalScrollbarVisibility == ScrollRect.ScrollbarVisibility.AutoHide
+                && list.TableContent.GetComponentInParent<ScrollRect>(true).horizontalScrollbarVisibility == ScrollRect.ScrollbarVisibility.AutoHide, "scrollbars auto-hide at runtime when content fits");
+            Require(list.transform.Find("Breadcrumb") != null && list.transform.Find("Footer/PageNumber") != null, "management breadcrumb and pagination theme");
+            Require(list.PreviousPageBtn.GetComponent<RectTransform>().rect.height == 32, "compact pagination buttons");
+            Require(detail.ExportDataBtn != null && detail.OpenDataBtn != null && detail.DataStatusText != null, "data archive actions retained");
+            list.SetProject(new Project { Name = "空记录预览" }); // No ID: query returns before touching any DB.
+            Require(list.transform.Find("HistoryTable/Scroll/EmptyState").gameObject.activeSelf, "empty history has an explicit state");
+            Require(list.StatusText.text.Contains("0") && list.transform.Find("Footer/PageNumber").GetComponent<Text>().text == "1 / 1", "empty pagination state");
             var rowObject = UnityEngine.Object.Instantiate(list.ItemPrefab, list.TableContent);
             RunHistoryPanel.LayoutRecordRow(rowObject);
             var row = rowObject.GetComponent<RunRecordItem>();
@@ -44,7 +53,11 @@ public static class WulaoshiMigrationValidation
             var record = new RunRecord { Mode = RunType.SIMULATION, Simulated = true, Source = "离线测试", Result = "Success",
                 Steps = new List<RunStepRecord> { new RunStepRecord(0, "目标一") { Result = "模拟完成" } } };
             row.Record = record;
+            RunHistoryPanel.LayoutRecordRow(rowObject);
             Require(row.TaskTypeCell.text == "离线模拟", "offline label");
+            record.Source = new string('测', 500); row.Record = record; RunHistoryPanel.LayoutRecordRow(rowObject);
+            Require(rowObject.GetComponent<LayoutElement>().preferredHeight > 84, "long record summaries expand instead of clipping");
+            record.Source = "离线测试";
             record.Mode = RunType.REALTIME; record.Simulated = false; record.Result = "Dispatched"; row.Record = record;
             Require(row.ResultCell.text.Contains("未验收"), "dispatch not shown as success");
             row.SetDetailReturn(list.gameObject); row.detailPanel = detail;

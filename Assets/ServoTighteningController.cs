@@ -23,8 +23,8 @@ public sealed class ServoTighteningController : MonoBehaviour
     private const string CurveImageObjectName = "ServoTorqueCurveImage";
     private const string CurveAreaLabel = "实时力矩曲线";
     private const float MotionConfirmationSeconds = 3f;
-    public const int ContactApiVersion = 5;
-    public const string ContactProfile = "contact-compliant-v2-20261029";
+    public const int ContactApiVersion = 6;
+    public const string ContactProfile = "contact-recovery-v4-20261105";
     public static string ContactSessionPath => Path.Combine(Application.persistentDataPath, "contact-session.json");
     public bool ContactSessionBlocked => File.Exists(ContactSessionPath);
 
@@ -124,7 +124,8 @@ public sealed class ServoTighteningController : MonoBehaviour
         public string cycle_first_error, cycle_failure_json, cycle_cleanup_errors, cycle_workflow;
         public int contact_api_version;
         public string contact_profile, cycle_report_json;
-        public bool contact_session_supported, contact_session_blocked;
+        public bool contact_session_supported, contact_session_blocked, contact_session_resumable, assembly_workflow_supported;
+        public string cycle_confirmation_json;
         public string contact_session_path, contact_session_json;
         public bool exit_optimization_supported, tool_stop_confirmation_supported, positive_x_insertion;
         public bool result_processing, operation_busy, stop_in_progress;
@@ -133,6 +134,47 @@ public sealed class ServoTighteningController : MonoBehaviour
         public string configuration_id;
         public string tool_ip;
         public int tool_port;
+    }
+
+    [Serializable] private sealed class AssemblyConfirmation
+    {
+        public int cycle_id;
+        public string confirmation_id, @event, text;
+    }
+    private AssemblyConfirmation assemblyConfirmation;
+    private bool assemblyConfirmRunning;
+    public bool WaitingForAssemblyConfirmation => assemblyConfirmation != null && !assemblyConfirmRunning;
+    public string AssemblyConfirmationText => assemblyConfirmation?.text ?? "";
+    public string AssemblyConfirmationLabel
+    {
+        get
+        {
+            switch (assemblyConfirmation?.@event)
+            {
+                case "entry_prepared": return "确认准备";
+                case "seated": return "确认套接";
+                case "fixed_released": return "确认释放";
+                case "axial_path_clear": return "确认退出";
+                case "hex_disengaged": return "确认脱离";
+                case "opening_home": return "确认开口";
+                case "tool_cleared": return "确认避让";
+                default: return "确认工序";
+            }
+        }
+    }
+    public async Task<CommandResult> ConfirmAssemblyAsync()
+    {
+        var current = assemblyConfirmation;
+        if (current == null || assemblyConfirmRunning || !FieldWorkflowOwned)
+            return Failure("当前没有等待确认的实物工序");
+        assemblyConfirmRunning = true;
+        try
+        {
+            var reply = await SendPublicCommandAsync("confirm_contact:" + JsonUtility.ToJson(current), false);
+            if (reply.Success && assemblyConfirmation?.confirmation_id == current.confirmation_id) assemblyConfirmation = null;
+            return reply;
+        }
+        finally { assemblyConfirmRunning = false; }
     }
 
     public sealed class CommandResult
@@ -927,6 +969,8 @@ public sealed class ServoTighteningController : MonoBehaviour
     public async void ToggleProgram()
     {
         if (OfflineWorkflowActive) { OfflineWorkflowOwner.ContinueOfflineValidation(); return; }
+        if (FieldCommissioningPanel.Active != null && FieldCommissioningPanel.Active.WaitingForAssemblyConfirmation)
+        { FieldCommissioningPanel.Active.ConfirmAssembly(); return; }
         if (FieldCommissioningPanel.Active != null && FieldCommissioningPanel.Active.WaitingForChassisConfirmation)
         { FieldCommissioningPanel.Active.ConfirmLegacyChassis(); return; }
         if (FieldCommissioningPanel.Active != null && FieldCommissioningPanel.Active.SemiAutomaticActive)
@@ -972,7 +1016,7 @@ public sealed class ServoTighteningController : MonoBehaviour
                 if (info == null || info.simulation_only != simulationOnly)
                     return ReportFailure("现有拧紧服务的实物/隔离模拟模式不匹配，请先关闭旧服务后再启动所需模式");
                 if (info.contact_api_version != ContactApiVersion || info.contact_profile != ContactProfile || !info.contact_session_supported)
-                    return ReportFailure("现有拧紧服务不是V2接口5，请先通过旧软件安全停止并关闭旧服务，再部署完整新版");
+                    return ReportFailure("现有拧紧服务不是V4接口6，请先通过旧软件安全停止并关闭旧服务，再部署完整新版");
                 if (!simulationOnly && info.contact_session_path != ContactSessionPath)
                     return ReportFailure("现有拧紧服务接触状态目录不同，不能接管；请安全关闭旧服务后由本软件启动");
                 if (info.cycle_active || info.state == "RUN_FORWARD" || info.state == "RUN_REVERSE")
@@ -1089,7 +1133,7 @@ public sealed class ServoTighteningController : MonoBehaviour
                     return ReportFailure("启动回执模式不一致，拒绝混用实物与模拟服务");
                 if (info.contact_api_version != ContactApiVersion || info.contact_profile != ContactProfile ||
                     !info.contact_session_supported || (!simulationOnly && info.contact_session_path != ContactSessionPath))
-                    return ReportFailure("启动回执不是完整V2接口5/固定接触目录，请安全关闭旧服务后部署整个新构建目录");
+                    return ReportFailure("启动回执不是完整V4接口6/固定接触目录，请安全关闭旧服务后部署整个新构建目录");
                 ProgramReady = true;
                 ApplyBridgeStatus(status.RawResponse);
                 StartStatusPolling();
@@ -1135,26 +1179,29 @@ public sealed class ServoTighteningController : MonoBehaviour
         return SendPublicCommandAsync("forward", true);
     }
 
-    public async Task PrepareFieldServiceAsync(FieldCommissioningSettings settings, bool recovery = false)
+    public async Task PrepareFieldServiceAsync(FieldCommissioningSettings settings, bool recovery = false, bool robotOnly = false, bool continuation = false)
     {
-        settings.Validate(false, false); // 配置/只读恢复不等于启动卡入；Python start按实际workflow再次检查。
+        settings.ValidatePython(); settings.ValidateRobotConnection(); settings.ValidateContactParameters();
+        if (!robotOnly) settings.ValidateToolConnection();
         settings.RequireContactDirection();
         if (!ProgramReady)
         {
-            pythonExecutable = settings.pythonExecutable; toolHost = settings.toolIp; toolPort = settings.toolPort;
+            pythonExecutable = settings.pythonExecutable; toolHost = settings.toolIp ?? ""; toolPort = settings.toolPort;
             var start = await StartProgramAsync();
             if (!start.Success) throw new IOException(start.Error);
         }
         var query = await QueryStatusAsync();
         if (!query.Success) throw new IOException(query.Error);
         var service = JsonUtility.FromJson<BridgeStatus>(query.RawResponse);
+        if (service == null) throw new IOException("Python未返回有效服务状态");
         if (service.simulation_only) throw new IOException("当前是隔离模拟服务，请先关闭后再启动实物服务");
         if (service.contact_api_version != ContactApiVersion || service.contact_profile != ContactProfile ||
             !service.contact_session_supported || service.contact_session_path != ContactSessionPath ||
             !service.exit_optimization_supported || !service.tool_stop_confirmation_supported ||
-            service.tool_ip != settings.toolIp || service.tool_port != settings.toolPort)
+            (!robotOnly && (service.tool_ip != settings.toolIp || service.tool_port != settings.toolPort)))
             throw new IOException("现有Python服务版本或电批地址不匹配，请先停止旧服务后重试");
-        if (!recovery && service.contact_session_blocked)
+        if (!service.assembly_workflow_supported) throw new IOException("Python服务缺少V4分阶段工序，请部署完整新版");
+        if (!recovery && service.contact_session_blocked && !(continuation && service.contact_session_resumable))
             throw new IOException("存在未解除接触记录，请先现场解除接触并在现场面板复核；重启/改参数不能续跑。" + service.contact_session_json);
         if (!service.motion_diagnostics_supported || !service.robot_only_supported)
             throw new IOException("Python服务缺少末端测量/机械臂单测功能，请关闭旧服务并部署完整新版");
@@ -1209,14 +1256,19 @@ public sealed class ServoTighteningController : MonoBehaviour
     }
 
     // 返回整个卡入—拧紧—退出的终态，不把命令入队或电批OK当作整个流程完成。
-    public async Task<CommandResult> RunContactCycleAsync(bool simulated, CancellationToken cancellation, double timeoutSeconds = 150)
+    public async Task<CommandResult> RunContactCycleAsync(bool simulated, CancellationToken cancellation, double timeoutSeconds = 150, bool entryPrepared = false)
     {
-        return await RunMeasuredCycleAsync(simulated ? "auto_cycle_sim" : "auto_cycle", simulated ? "SIMULATED_OK" : "OK", !simulated, cancellation, timeoutSeconds);
+        return await RunMeasuredCycleAsync(simulated ? "auto_cycle_sim" : entryPrepared ? "auto_cycle:{\"entry_prepared\":true}" : "auto_cycle", simulated ? "SIMULATED_OK" : "OK", !simulated, cancellation, timeoutSeconds);
     }
     public async Task<CommandResult> RunRobotOnlyCycleAsync(bool insert, CancellationToken cancellation, double timeoutSeconds)
     {
         if (!FieldWorkflowOwned) return Failure("机械臂单测必须从现场联调入口启动");
         return await RunMeasuredCycleAsync(insert ? "robot_insert" : "robot_withdraw", "ROBOT_ONLY_DONE", false, cancellation, timeoutSeconds);
+    }
+    public Task<CommandResult> RunUnloadCycleAsync(CancellationToken cancellation, double timeoutSeconds)
+    {
+        if (!FieldWorkflowOwned) return Task.FromResult(Failure("泄力必须从现场联调入口启动"));
+        return RunMeasuredCycleAsync("robot_unload", "ROBOT_ONLY_DONE", false, cancellation, timeoutSeconds);
     }
     public string LastCycleFirstError { get; private set; }
     public string LastCycleFailureJson { get; private set; }
@@ -1237,6 +1289,7 @@ public sealed class ServoTighteningController : MonoBehaviour
     {
         LastCycleFirstError = LastCycleFailureJson = LastCycleCleanupErrors = null;
         lastMeasuredCycleId = 0;
+        assemblyConfirmation = null;
     }
     private async Task<CommandResult> RunMeasuredCycleAsync(string command, string expected, bool unlockTool, CancellationToken cancellation, double timeoutSeconds)
     {
@@ -1247,8 +1300,8 @@ public sealed class ServoTighteningController : MonoBehaviour
         if (!capabilityReply.Success) return capabilityReply;
         var capability = JsonUtility.FromJson<BridgeStatus>(capabilityReply.RawResponse);
         if (capability == null || capability.contact_api_version != ContactApiVersion || capability.contact_profile != ContactProfile ||
-            !capability.exit_optimization_supported || !capability.tool_stop_confirmation_supported || !capability.contact_session_supported)
-            return Failure("拧紧服务不是V2接口5，请先安全关闭旧服务并部署完整新版");
+            !capability.exit_optimization_supported || !capability.tool_stop_confirmation_supported || !capability.contact_session_supported || !capability.assembly_workflow_supported)
+            return Failure("拧紧服务不是V4接口6，请先安全关闭旧服务并部署完整新版");
         CommandResult start = await SendPublicCommandAsync(command, unlockTool);
         if (!start.Success) return start;
         BridgeStatus initial = JsonUtility.FromJson<BridgeStatus>(start.RawResponse);
@@ -1256,9 +1309,11 @@ public sealed class ServoTighteningController : MonoBehaviour
         lastMeasuredCycleId = initial.cycle_id;
         string phase = "";
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        double pausedSeconds = 0, previousPoll = 0;
+        bool wasWaiting = false;
         try
         {
-            while (elapsed.Elapsed.TotalSeconds < timeoutSeconds)
+            while (elapsed.Elapsed.TotalSeconds - pausedSeconds < timeoutSeconds || wasWaiting)
             {
                 cancellation.ThrowIfCancellationRequested();
                 CommandResult result = await QueryStatusAsync();
@@ -1266,6 +1321,13 @@ public sealed class ServoTighteningController : MonoBehaviour
                 var status = JsonUtility.FromJson<BridgeStatus>(result.RawResponse);
                 if (status == null || status.contact_api_version != ContactApiVersion || status.cycle_id != initial.cycle_id || status.contact_profile != ContactProfile || status.configuration_id != initial.configuration_id)
                     throw new IOException("自动流程编号/策略/配置改变，拒绝采用其他任务结果");
+                double now = elapsed.Elapsed.TotalSeconds;
+                bool waiting = !string.IsNullOrEmpty(status.cycle_confirmation_json);
+                if (wasWaiting || waiting) pausedSeconds += now - previousPoll;
+                previousPoll = now; wasWaiting = waiting;
+                assemblyConfirmation = waiting ? JsonUtility.FromJson<AssemblyConfirmation>(status.cycle_confirmation_json) : null;
+                if (assemblyConfirmation != null && assemblyConfirmation.cycle_id != initial.cycle_id)
+                    throw new IOException("工序确认属于其他周期");
                 CaptureCycleFailure(status, initial.cycle_id);
                 if (!string.IsNullOrEmpty(LastCycleFirstError)) throw new IOException(LastCycleFirstError);
                 if (phase != status.cycle_phase)
@@ -1297,6 +1359,7 @@ public sealed class ServoTighteningController : MonoBehaviour
             await CaptureContactEvidenceAsync(initial.cycle_id, evidenceSession);
             return Failure(LastCycleFirstError ?? e.Message);
         }
+        finally { assemblyConfirmation = null; }
     }
 
     private async Task CaptureContactEvidenceAsync(int cycleId, RunDataSession session)
@@ -1737,9 +1800,10 @@ public sealed class ServoTighteningController : MonoBehaviour
     private void UpdateButtonState()
     {
         bool offline = OfflineWorkflowActive;
+        bool assemblyWaiting = !offline && FieldCommissioningPanel.Active != null && FieldCommissioningPanel.Active.WaitingForAssemblyConfirmation;
         bool chassisWaiting = !offline && FieldCommissioningPanel.Active != null && FieldCommissioningPanel.Active.WaitingForChassisConfirmation;
-        bool semi = offline || chassisWaiting || (FieldCommissioningPanel.Active != null && FieldCommissioningPanel.Active.SemiAutomaticActive);
-        bool waiting = offline ? OfflineWorkflowOwner.OfflineWaitingForContinue : chassisWaiting || semi && FieldCommissioningPanel.Active.WaitingForContinue;
+        bool semi = offline || FieldWorkflowOwned || assemblyWaiting || chassisWaiting || (FieldCommissioningPanel.Active != null && FieldCommissioningPanel.Active.SemiAutomaticActive);
+        bool waiting = offline ? OfflineWorkflowOwner.OfflineWaitingForContinue : assemblyWaiting || chassisWaiting || semi && FieldCommissioningPanel.Active.WaitingForContinue;
         if (toggleButton != null)
         {
             toggleButton.interactable = semi ? waiting && !lifecycleRunning : !FieldWorkflowOwned && !lifecycleRunning;
@@ -1747,7 +1811,7 @@ public sealed class ServoTighteningController : MonoBehaviour
 
         if (toggleButtonText != null)
         {
-            toggleButtonText.text = semi ? (waiting ? (offline ? "继续（模拟）" : chassisWaiting ? "确认底盘" : "确认并拧紧") : "流程执行中") : lifecycleRunning
+            toggleButtonText.text = semi ? (waiting ? (offline ? "继续（模拟）" : assemblyWaiting ? AssemblyConfirmationLabel : chassisWaiting ? "确认底盘" : "确认准备") : "流程执行中") : lifecycleRunning
                 ? (IsProgramActive() ? "安全停止..." : "启动中...")
                 : (ProgramReady || IsProgramActive()
                     ? "关闭拧紧服务"

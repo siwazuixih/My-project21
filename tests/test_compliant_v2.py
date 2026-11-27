@@ -87,6 +87,8 @@ class SessionTests(unittest.TestCase):
     def cycle(self):
         c = ContactCycle(Mock(), Mock(), Mock(), session_path=self.path)
         c.configure(dict(c.settings, **IDENTITY, configuration_id='configuration', positiveXInsertionConfirmed=True))
+        c._manual = Mock()  # V4 confirmations have separate integration coverage.
+        c.motion_started = True  # _stage is replaced in lifecycle tests.
         c.simulated = False
         return c
 
@@ -144,7 +146,7 @@ class SessionTests(unittest.TestCase):
             client.return_value.open.return_value = p
             c._run(False)
         self.assertEqual(c.result, 'ROBOT_ONLY_DONE')
-        self.assertEqual(c.session.read()['status'], 'blocked')
+        self.assertEqual(c.session.read()['status'], 'awaiting_exit')
         self.assertEqual(p.closes, 1)
 
     def test_failed_release_never_clears_record(self):
@@ -210,14 +212,15 @@ class SessionTests(unittest.TestCase):
             def wait(seconds, client):
                 self.assertTrue(self.path.exists()); phases.append(c.session.read()['phase'])
             c._wait = wait
-            c._stage = lambda *a: self.assertTrue(self.path.exists())
+            c._stage = lambda *a, **kw: self.assertTrue(self.path.exists())
             c.finish_tool = lambda: self.assertTrue(self.path.exists())
             with patch('servo_contact_cycle.UnityRobotClient') as client:
                 client.return_value.open.return_value = p
                 c._run(False)
-            self.assertEqual(c.result, outcome)
-            self.assertEqual(phases, ['BEFORE_TIGHTEN', 'BEFORE_EXIT'])
-            self.assertFalse(self.path.exists())
+            self.assertEqual(c.result, outcome if outcome=='OK' else 'FAILED')
+            self.assertEqual(phases, ['BEFORE_TIGHTEN', 'BEFORE_EXIT'] if outcome=='OK' else ['BEFORE_TIGHTEN'])
+            self.assertEqual(self.path.exists(), outcome!='OK')
+            if self.path.exists(): c.session.reset(c.identity)
 
     def test_failure_or_cancel_between_stages_keeps_record(self):
         for cancelled in (False, True):

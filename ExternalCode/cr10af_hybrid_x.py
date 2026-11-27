@@ -9,7 +9,7 @@ import sys
 import time
 from unity_robot_client import UnityRobotClient
 
-PROFILE = 'contact-compliant-v2-20261029'
+PROFILE = 'contact-recovery-v4-20261105'
 
 def pose(dashboard):
     return dashboard.pose()

@@ -924,8 +924,11 @@ def parse_feedback_frame(frame: bytes):
 
     if torque_unit == 0:
         torque_nm = torque_raw / 100.0 * 0.0980665
-    else:
+    elif torque_unit == 1:
         torque_nm = torque_raw / 1000.0
+    else:
+        record_tool_io('error', error='Unsupported torque unit: ' + str(torque_unit))
+        return None
 
     if direction == 0x01:
         torque_nm = -torque_nm
@@ -1320,11 +1323,14 @@ def _latest_or_none(values):
 
 
 
-def prepare_cycle_tool():
+def prepare_cycle_tool(settings=None):
+    global TIGHTEN_MAX_RUNTIME_S
     with cycle_lock:
         if shutdown_event.is_set() or result_busy.is_set() or stop_in_progress.is_set() or operation_busy.is_set():
             raise RuntimeError('Tool result/stop still in progress')
         operation_busy.set()
+        if settings is not None:
+            TIGHTEN_MAX_RUNTIME_S = settings['tightenTimeoutSeconds']
         stop_requested.clear()  # only an explicit new cycle clears a manual stop
 
 def finish_cycle_tool():
@@ -1519,9 +1525,13 @@ def unity_status(ok: bool = True, message: str = "status"):
 def run_unity_command(cmd: str):
     global TIGHTEN_MAX_RUNTIME_S
     normalized = (cmd or "").strip().lower()
+    if normalized.startswith('confirm_contact:'):
+        # No new motion owner/command queue. Resume only the current cycle/event.
+        contact_cycle.confirm(json.loads(cmd.split(':', 1)[1]))
+        return {**unity_status(True, 'contact_confirmed'), **contact_cycle.snapshot()}
     # 模拟服务保留相同编排算法，但启动和命令入口均不允许触碰实物。
     if SIMULATION_ONLY and normalized not in (
-            "", "status", "cycle_report", "stop", "reset", "auto_cycle_sim", "robot_insert_sim", "robot_withdraw_sim"
+            "", "status", "cycle_report", "stop", "reset", "auto_cycle_sim", "robot_insert_sim", "robot_withdraw_sim", "robot_unload_sim"
     ) and not (cmd or '').startswith('configure_contact:'):
         return unity_status(False, "simulation_only:real_command_rejected")
     if normalized == 'cycle_report':
@@ -1535,19 +1545,19 @@ def run_unity_command(cmd: str):
         if state in ('RUN_FORWARD', 'RUN_REVERSE', 'RUN_PHYSICAL', 'JAM_WARN') or result_busy.is_set() or operation_busy.is_set() or not command_queue.empty():
             return unity_status(False, 'tool_busy')
         contact_cycle.configure(json.loads(cmd.split(':', 1)[1]))
-        TIGHTEN_MAX_RUNTIME_S = contact_cycle.settings['tightenTimeoutSeconds']
         return {**unity_status(True, 'contact_configured'), **contact_cycle.snapshot()}
     normalized = (cmd or "").strip().lower()
 
-    if normalized in ("auto_cycle", "auto_cycle_sim"):
-        contact_cycle.start(simulated=normalized == "auto_cycle_sim")
+    if normalized in ("auto_cycle", "auto_cycle_sim") or normalized.startswith('auto_cycle:'):
+        options = json.loads(cmd.split(':', 1)[1]) if ':' in cmd else {}
+        contact_cycle.start(simulated=normalized == "auto_cycle_sim", entry_prepared=options.get('entry_prepared', False))
         return {**unity_status(True, "cycle_started"), **contact_cycle.snapshot()}
 
-    if normalized in ("robot_insert", "robot_withdraw", "robot_insert_sim", "robot_withdraw_sim"):
+    if normalized in ("robot_insert", "robot_withdraw", "robot_unload", "robot_insert_sim", "robot_withdraw_sim", "robot_unload_sim"):
         if state in ('RUN_FORWARD', 'RUN_REVERSE', 'RUN_PHYSICAL', 'JAM_WARN') or result_busy.is_set() or operation_busy.is_set() or not command_queue.empty():
             return unity_status(False, 'tool_busy')
         contact_cycle.start(simulated=normalized.endswith('_sim'),
-                            workflow='insert' if normalized.startswith('robot_insert') else 'withdraw')
+                            workflow='insert' if normalized.startswith('robot_insert') else 'unload' if normalized.startswith('robot_unload') else 'withdraw')
         return {**unity_status(True, 'robot_only_started'), **contact_cycle.snapshot()}
 
     if normalized in ("stop", "reset") and contact_cycle.snapshot()['cycle_active']:

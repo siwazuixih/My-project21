@@ -19,6 +19,10 @@ public class Project
     [XmlAttribute("Comment")]
     public string Comment { get; set; }
 
+    //最后编辑时间
+    [XmlAttribute("Time")]
+    public string Time { get; set; }
+
     [XmlElement]
     public Robot Robot { get; set; }
     [XmlElement]

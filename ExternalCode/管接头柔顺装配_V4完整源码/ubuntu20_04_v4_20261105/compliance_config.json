@@ -1,0 +1,28 @@
+{
+  "version": "v4-20261105",
+  "translation_step_mm": 0.025,
+  "lateral_offset_limit_mm": 0.3,
+  "search_path_limit_mm": 1.2,
+  "search_rounds": 12,
+  "recovery_timeout_s": 20.0,
+  "rotation": {
+    "enabled": false,
+    "tcp_contact_center_verified": false,
+    "step_deg": 0.05,
+    "axes": ["ry", "rz"],
+    "per_axis_path_limit_deg": 0.2,
+    "net_tilt_limit_deg": 0.3
+  },
+  "insert": {
+    "axial_trigger_n": 10.0, "axial_clear_n": 7.0,
+    "lateral_trigger_n": 8.0, "lateral_clear_n": 5.0,
+    "force_trigger_n": 20.0, "force_clear_n": 14.0,
+    "moment_trigger_nm": 2.0, "moment_clear_nm": 1.2
+  },
+  "exit": {
+    "axial_trigger_n": 12.0, "axial_clear_n": 8.0,
+    "lateral_trigger_n": 8.0, "lateral_clear_n": 5.0,
+    "force_trigger_n": 20.0, "force_clear_n": 14.0,
+    "moment_trigger_nm": 2.0, "moment_clear_nm": 1.2
+  }
+}

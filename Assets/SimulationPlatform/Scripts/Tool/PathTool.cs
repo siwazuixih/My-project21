@@ -82,4 +82,32 @@ public static class PathTool
         string physicalPath = ResolvePhysicalPath(path);
         return Path.GetRelativePath(rootPath, physicalPath);
     }
+
+    /// <summary>
+    /// 界面展示用的模型文件名：优先使用导入时记录的原始文件名；
+    /// 没有记录时取路径文件名，并去掉复制时追加的 _yyyyMMddHHmmss 时间戳。
+    /// </summary>
+    public static string GetDisplayModelFileName(string fileName, string filePath)
+    {
+        if (!string.IsNullOrWhiteSpace(fileName))
+        {
+            return fileName;
+        }
+
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return string.Empty;
+        }
+
+        string name = Path.GetFileName(filePath.Replace('\\', '/'));
+        if (string.IsNullOrEmpty(name))
+        {
+            return string.Empty;
+        }
+
+        string stem = Path.GetFileNameWithoutExtension(name);
+        string extension = Path.GetExtension(name);
+        stem = System.Text.RegularExpressions.Regex.Replace(stem, @"_\d{14}$", "");
+        return stem + extension;
+    }
 }

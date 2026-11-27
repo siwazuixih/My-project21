@@ -65,6 +65,11 @@ public sealed class ExternalRuntimeBuildPostprocessor :
             File.Copy(sourceFile, targetFile, true);
         }
 
+        // V4 profile is required by the runtime algorithm, not an optional model asset.
+        string contactProfile = Path.Combine(sourceExternalDirectory, "compliance_config.json");
+        if (!File.Exists(contactProfile)) throw new BuildFailedException("缺少V4 compliance_config.json");
+        File.Copy(contactProfile, Path.Combine(targetExternalDirectory, "compliance_config.json"), true);
+
         int copiedModelCount = CopyOptionalVisionModels(
             sourceExternalDirectory,
             targetExternalDirectory
@@ -78,6 +83,8 @@ public sealed class ExternalRuntimeBuildPostprocessor :
         if (File.Exists(tighteningGuide)) File.Copy(tighteningGuide, Path.Combine(buildRoot, "TIGHTENING_ADAPTATION.md"), true);
         string v2Guide = Path.Combine(projectRoot, ".codex", "TIGHTENING_V2_MIGRATION_2026-10-30.md");
         if (File.Exists(v2Guide)) File.Copy(v2Guide, Path.Combine(buildRoot, "TIGHTENING_V2_MIGRATION_2026-10-30.md"), true);
+        string v4Guide = Path.Combine(projectRoot, ".codex", "TIGHTENING_V4_MIGRATION_2026-11-12.md");
+        if (File.Exists(v4Guide)) File.Copy(v4Guide, Path.Combine(buildRoot, "TIGHTENING_V4_MIGRATION_2026-11-12.md"), true);
         string latencyGuide = Path.Combine(projectRoot, ".codex", "COMMUNICATION_LATENCY_2026-10-08.md");
         if (File.Exists(latencyGuide)) File.Copy(latencyGuide, Path.Combine(buildRoot, "COMMUNICATION_LATENCY.md"), true);
 

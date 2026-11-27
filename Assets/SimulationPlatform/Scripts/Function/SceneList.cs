@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
@@ -10,43 +9,146 @@ public class SceneList : MonoBehaviour
     public GameObject SceneItemPrefab;
     public Button RefreshBtn;
     
+    /// <summary>新建场景模型按钮（打开编辑页）</summary>
+    public Button AddButton;
+    /// <summary>场景编辑页</summary>
+    public SceneEdit sceneEdit;
+
+    /// <summary>按场景名称搜索的输入框</summary>
+    public InputField SearchInputField;
+    /// <summary>搜索按钮（点击放大镜图标触发查询）</summary>
+    public Button SearchBtn;
+    public Button PrevButton;
+    public Button NextButton;
+    public Text TotalCountText;
+    public Text CurrentPageText;
+
+    private const int PageSize = 10;
+
+    private int _currentPage = 1;
+    private int _totalCount;
+
     // Start is called before the first frame update
-    void Start()
+    void Awake()
     {
+        if (sceneEdit == null) sceneEdit = FindObjectOfType<SceneEdit>(true);
         if (RefreshBtn != null)
         {
-            RefreshBtn.onClick.AddListener(RefreshSceneList);
+            RefreshBtn.onClick.AddListener(OnSearchClick);
         }
-        
-        // 初始化时刷新列表
-        RefreshSceneList();
+        if (SearchBtn != null)
+        {
+            SearchBtn.onClick.AddListener(OnSearchClick);
+        }
+        if (SearchInputField != null)
+        {
+            // 输入框回车时执行查询
+            SearchInputField.onEndEdit.AddListener(OnSearchInputEndEdit);
+        }
+        if (PrevButton != null)
+        {
+            PrevButton.onClick.AddListener(OnPrevClick);
+        }
+        if (NextButton != null)
+        {
+            NextButton.onClick.AddListener(OnNextClick);
+        }
+        if (AddButton != null)
+        {
+            AddButton.onClick.AddListener(OnAddClick);
+        }
     }
     
     /// <summary>
-    /// 刷新关节列表
+    /// 新建场景模型：切换到编辑页
     /// </summary>
-    public void RefreshSceneList()
+    private void OnAddClick()
     {
-        // 清空现有列表
-        ClearSceneList();
-        
-        // 从ModelManager获取Scenes
-        if (ModelManager.XmlModel != null)
+        if (sceneEdit != null)
         {
-            for (int i = 0; i < ModelManager.XmlModel.Scenes.Count; i++)
-            {
-                SceneModel scene = ModelManager.XmlModel.Scenes[i];
-                AddSceneItem(scene, i + 1);
-            }
+            sceneEdit.ShowEditPage(null);
         }
         else
         {
-            Debug.LogError("XmlModel为空，请确保ModelManager已加载");
+            Debug.LogError("SceneList 未绑定 SceneEdit，请检查");
         }
     }
-    
+
+    private void OnEnable()
+    {
+        _currentPage = 1;
+        RefreshSceneList();
+    }
+
+    void Start()
+    {
+        // 面板首次显示时配置可能还没加载完，这里再刷新一次
+        RefreshSceneList();
+    }
+
+    private void OnSearchInputEndEdit(string value)
+    {
+        OnSearchClick();
+    }
+
     /// <summary>
-    /// 清空关节列表
+    /// 刷新场景列表（按搜索条件过滤并按页展示）
+    /// </summary>
+    public void RefreshSceneList()
+    {
+        ClearSceneList();
+
+        List<SceneModel> scenes = GetFilteredScenes();
+        _totalCount = scenes.Count;
+
+        int totalPages = GetTotalPages();
+        if (_currentPage > totalPages)
+        {
+            _currentPage = totalPages;
+        }
+
+        int start = (_currentPage - 1) * PageSize;
+        for (int i = start; i < scenes.Count && i < start + PageSize; i++)
+        {
+            AddSceneItem(scenes[i], i + 1);
+        }
+
+        UpdatePaginationUI();
+    }
+
+    /// <summary>
+    /// 按名称关键字过滤场景
+    /// </summary>
+    private List<SceneModel> GetFilteredScenes()
+    {
+        List<SceneModel> result = new List<SceneModel>();
+        if (ModelManager.XmlModel == null)
+        {
+            Debug.LogWarning("XmlModel为空，请确保ModelManager已加载");
+            return result;
+        }
+
+        string keyword = SearchInputField != null ? SearchInputField.text.Trim() : "";
+        foreach (SceneModel scene in ModelManager.XmlModel.Scenes)
+        {
+            if (scene == null)
+            {
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(keyword) ||
+                (!string.IsNullOrEmpty(scene.Name) &&
+                 scene.Name.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                result.Add(scene);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 清空场景列表
     /// </summary>
     private void ClearSceneList()
     {
@@ -60,10 +162,10 @@ public class SceneList : MonoBehaviour
     }
 
     /// <summary>
-    /// 添加关节项到表格
+    /// 添加场景项到表格
     /// </summary>
-    /// <param name="scene">关节模型</param>
-    /// <param name="index"></param>
+    /// <param name="scene">场景模型</param>
+    /// <param name="index">序号（从1开始，用于提示日志）</param>
     private void AddSceneItem(SceneModel scene, int index)
     {
         if (SceneItemPrefab == null || SceneTableContent == null)
@@ -72,58 +174,97 @@ public class SceneList : MonoBehaviour
             return;
         }
         
-        // 实例化关节项
         GameObject sceneItem = Instantiate(SceneItemPrefab, SceneTableContent);
         
-        // 设置关节项的文本内容
-        Text[] texts = sceneItem.GetComponentsInChildren<Text>();
-        if (texts.Length >= 3)
+        SceneItem item = sceneItem.GetComponent<SceneItem>();
+        if (item == null)
         {
-            texts[0].text = index + "";
-            texts[1].text = scene.Name ?? "";
-            /*texts[2].text = scene.Model ?? "";*/
-            texts[2].text = scene.Comment ?? "";
+            item = sceneItem.AddComponent<SceneItem>();
+        }
+        item.SetValue(scene);
+
+        if (item.EditBtn != null)
+        {
+            item.EditBtn.onClick.AddListener(() => OnSceneItemClick(scene));
+        }
+        if (item.DeleteBtn != null)
+        {
+            item.DeleteBtn.onClick.AddListener(() => DeleteScene(scene));
+        }
+    }
+
+    private void OnSearchClick()
+    {
+        _currentPage = 1;
+        RefreshSceneList();
+    }
+
+    private int GetTotalPages()
+    {
+        if (_totalCount <= 0)
+        {
+            return 1;
+        }
+        return Mathf.CeilToInt((float)_totalCount / PageSize);
+    }
+
+    private void UpdatePaginationUI()
+    {
+        if (TotalCountText != null)
+        {
+            TotalCountText.text = $"{_totalCount}";
         }
         
-        // 添加点击事件
-        Button[] buttons = sceneItem.GetComponentsInChildren<Button>();
-        if (buttons.Length > 0)
+        int totalPages = GetTotalPages();
+        if (CurrentPageText != null)
         {
-            // 第一个按钮：编辑场景
-            buttons[0].onClick.AddListener(() => OnSceneItemClick(scene));
+            CurrentPageText.text = $"{_currentPage}/{totalPages}";
         }
-        if (buttons.Length > 3)
+
+        if (PrevButton != null)
         {
-            // 第四个按钮：删除场景
-            buttons[1].onClick.AddListener(() => OnDeleteSceneClick(scene));
-            buttons[1].GetComponentsInChildren<Text>()[0].text = buttons[3].GetComponentsInChildren<Text>()[0].text;
-            buttons[2].gameObject.SetActive(false);
-            buttons[3].gameObject.SetActive(false);
+            PrevButton.interactable = _currentPage > 1;
+        }
+
+        if (NextButton != null)
+        {
+            NextButton.interactable = _currentPage < totalPages;
+        }
+    }
+
+    private void OnPrevClick()
+    {
+        if (_currentPage > 1)
+        {
+            _currentPage--;
+            RefreshSceneList();
+        }
+    }
+
+    private void OnNextClick()
+    {
+        if (_currentPage < GetTotalPages())
+        {
+            _currentPage++;
+            RefreshSceneList();
         }
     }
     
     /// <summary>
-    /// 关节项点击事件
+    /// 场景项点击事件
     /// </summary>
-    /// <param name="scene">被点击的关节模型</param>
+    /// <param name="scene">被点击的场景模型</param>
     private void OnSceneItemClick(SceneModel scene)
     {
-        Debug.Log($"点击了关节: {scene.Name} (ID: {scene.Id})");
+        Debug.Log($"点击了场景: {scene.Name} (ID: {scene.Id})");
         
-        // 查找SceneEdit
-        SceneEdit SceneEdit = FindObjectOfType<SceneEdit>(true);
-        if (SceneEdit != null)
+        if (sceneEdit != null)
         {
-            // 将scene赋值给SceneEdit
-            SceneEdit.Scene = scene;
-            // 显示SceneEdit
-            SceneEdit.gameObject.SetActive(true);
-            Debug.Log("SceneEdit已显示并赋值");
+            sceneEdit.ShowEditPage(scene);
         }
         else
         {
-            Debug.LogError("未找到SceneEdit，请确保场景中存在该组件");
-            // 可以在这里添加创建SceneEdit的逻辑（如果需要）
+            Debug.LogError("SceneList 未绑定 SceneEdit，请检查");
         }
     }
     
@@ -131,12 +272,11 @@ public class SceneList : MonoBehaviour
     /// 删除场景点击事件
     /// </summary>
     /// <param name="scene">要删除的场景模型</param>
-    private void OnDeleteSceneClick(SceneModel scene)
+    public void DeleteScene(SceneModel scene)
     {
         Debug.Log($"点击了删除场景: {scene.Name} (ID: {scene.Id})");
         
         // 调用PopupManager弹出删除提示
-        // 注意：这里假设PopupManager有ShowConfirm方法，如果没有，需要根据实际情况调整
         PopupManager.Instance.ShowConfirmCancelPopup($"确定要删除场景 '{scene.Name}' 吗？", (result) => {
             if (result)
             {

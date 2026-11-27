@@ -24,6 +24,8 @@ public class UserEdit : MonoBehaviour
 
     void Start()
     {
+        if (BackButton == null) BackButton = transform.Find("TitlePanel/BackBtn")?.GetComponent<Button>();
+        if (DepartmentInput != null && DepartmentInput.placeholder is Text departmentHint) departmentHint.text = "请输入部门";
         if (ConfirmButton != null)
         {
             ConfirmButton.onClick.AddListener(OnConfirmClick);
@@ -48,6 +50,7 @@ public class UserEdit : MonoBehaviour
     public void ShowEditPanel(Account account)
     {
         currentAccount = account;
+        privilegeToggleControl?.InitPrivilege(account);
 
         if (TitleText != null)
         {
@@ -103,7 +106,6 @@ public class UserEdit : MonoBehaviour
                 ValidToggle.isOn = account.Valid;
                 OnValidToggleChanged(account.Valid);
             }
-            privilegeToggleControl?.InitPrivilege(account);
         }
 
         gameObject.SetActive(true);
@@ -155,6 +157,7 @@ public class UserEdit : MonoBehaviour
         }
         else
         {
+            MessageManage.ShowMessage(result, 3);
             Debug.LogError(currentAccount == null ? "新增失败：" + result : "更新失败：" + result);
         }
     }

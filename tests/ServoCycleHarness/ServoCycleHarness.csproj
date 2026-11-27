@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup><Compile Include="$(BaseIntermediateOutputPath)ProductionServo.cs" /></ItemGroup>
+  <Target Name="ExtractServoSource" BeforeTargets="CoreCompile">
+    <Exec Command="python3 &quot;$(MSBuildProjectDirectory)/ExtractProduction.py&quot; &quot;$(MSBuildProjectDirectory)/../../Assets/ServoTighteningController.cs&quot; &quot;$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)ProductionServo.cs&quot;" />
+  </Target>
+</Project>

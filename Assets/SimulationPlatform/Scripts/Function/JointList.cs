@@ -10,12 +10,40 @@ public class JointList : MonoBehaviour
     public GameObject JointItemPrefab;
     public Button RefreshBtn;
     
+    /// <summary>新建接头模型按钮（打开编辑页）</summary>
+    public Button AddButton;
+    /// <summary>接头编辑页</summary>
+    public JointEdit jointEdit;
+
+    public Button PrevButton;
+    public Button NextButton;
+    public Text TotalCountText;
+    public Text CurrentPageText;
+
+    private const int PageSize = 10;
+
+    private int _currentPage = 1;
+    private int _totalCount;
+
     // Start is called before the first frame update
     void Start()
     {
+        if (jointEdit == null) jointEdit = FindObjectOfType<JointEdit>(true);
         if (RefreshBtn != null)
         {
             RefreshBtn.onClick.AddListener(RefreshJointList);
+        }
+        if (PrevButton != null)
+        {
+            PrevButton.onClick.AddListener(OnPrevClick);
+        }
+        if (NextButton != null)
+        {
+            NextButton.onClick.AddListener(OnNextClick);
+        }
+        if (AddButton != null)
+        {
+            AddButton.onClick.AddListener(OnAddClick);
         }
         
         // 初始化时刷新列表
@@ -23,7 +51,22 @@ public class JointList : MonoBehaviour
     }
     
     /// <summary>
-    /// 刷新关节列表
+    /// 新建接头模型：切换到编辑页
+    /// </summary>
+    private void OnAddClick()
+    {
+        if (jointEdit != null)
+        {
+            jointEdit.ShowEditPage(null);
+        }
+        else
+        {
+            Debug.LogError("JointList 未绑定 JointEdit，请检查");
+        }
+    }
+
+    /// <summary>
+    /// 刷新关节列表（按页展示）
     /// </summary>
     public void RefreshJointList()
     {
@@ -33,15 +76,78 @@ public class JointList : MonoBehaviour
         // 从ModelManager获取Joints
         if (ModelManager.XmlModel != null)
         {
-            for (int i = 0; i < ModelManager.XmlModel.Joints.Count; i++)
+            List<JointModel> joints = ModelManager.XmlModel.Joints;
+            _totalCount = joints.Count;
+
+            int totalPages = GetTotalPages();
+            if (_currentPage > totalPages)
             {
-                JointModel joint = ModelManager.XmlModel.Joints[i];
+                _currentPage = totalPages;
+            }
+
+            int start = (_currentPage - 1) * PageSize;
+            for (int i = start; i < joints.Count && i < start + PageSize; i++)
+            {
+                JointModel joint = joints[i];
                 AddJointItem(joint, i + 1);
             }
         }
         else
         {
             Debug.LogError("XmlModel为空，请确保ModelManager已加载");
+        }
+
+        UpdatePaginationUI();
+    }
+
+    private int GetTotalPages()
+    {
+        if (_totalCount <= 0)
+        {
+            return 1;
+        }
+        return Mathf.CeilToInt((float)_totalCount / PageSize);
+    }
+
+    private void UpdatePaginationUI()
+    {
+        if (TotalCountText != null)
+        {
+            TotalCountText.text = $"{_totalCount}";
+        }
+
+        int totalPages = GetTotalPages();
+        if (CurrentPageText != null)
+        {
+            CurrentPageText.text = $"{_currentPage}/{totalPages}";
+        }
+
+        if (PrevButton != null)
+        {
+            PrevButton.interactable = _currentPage > 1;
+        }
+
+        if (NextButton != null)
+        {
+            NextButton.interactable = _currentPage < totalPages;
+        }
+    }
+
+    private void OnPrevClick()
+    {
+        if (_currentPage > 1)
+        {
+            _currentPage--;
+            RefreshJointList();
+        }
+    }
+
+    private void OnNextClick()
+    {
+        if (_currentPage < GetTotalPages())
+        {
+            _currentPage++;
+            RefreshJointList();
         }
     }
     
@@ -100,7 +206,7 @@ public class JointList : MonoBehaviour
         }
         if (buttons.Length > 1)
         {
-            // 第四个按钮：删除场景
+            // 第二个按钮：删除关节
             buttons[1].onClick.AddListener(() => OnDeleteJointClick(joint));
         }
     }
@@ -113,20 +219,13 @@ public class JointList : MonoBehaviour
     {
         Debug.Log($"点击了关节: {joint.Name} (ID: {joint.Id})");
         
-        // 查找JointEdit
-        JointEdit jointEdit = FindObjectOfType<JointEdit>(true);
         if (jointEdit != null)
         {
-            // 将joint赋值给JointEdit
-            jointEdit.Joint = joint;
-            // 显示JointEdit
-            jointEdit.gameObject.SetActive(true);
-            Debug.Log("JointEdit已显示并赋值");
+            jointEdit.ShowEditPage(joint);
         }
         else
         {
-            Debug.LogError("未找到JointEdit，请确保场景中存在该组件");
-            // 可以在这里添加创建JointEdit的逻辑（如果需要）
+            Debug.LogError("JointList 未绑定 JointEdit，请检查");
         }
     }
     

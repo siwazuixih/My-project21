@@ -22,8 +22,9 @@ public sealed class FieldCommissioningSettings
     // 对已规划路径自适应细分的角度步长，不限制整段粗定位的总转角。
     public float maxJointStepDeg = 5;
     public float insertionMm = 20, withdrawalMm = 20, contactSpeedMmS = 1.2f, contactStepMm = 2;
-    public float contactStageTimeoutSeconds = 90, tightenTimeoutSeconds = 60;
-    public float exitStageTimeoutSeconds = 90;
+    // 0 = 按本次动作计算；旧JSON显式填写的时限继续保留，不能悄悄覆盖。
+    public float contactStageTimeoutSeconds = 0, tightenTimeoutSeconds = 60;
+    public float exitStageTimeoutSeconds = 0;
     // Existing lateralLimitN remains the hard ceiling; never silently raise 20 to vendor 26.
     public float contactLateralTrigger = 18, contactLateralClear = 12, contactLateralSlow = 12;
     public bool positiveXInsertionConfirmed = false;
@@ -68,15 +69,14 @@ public sealed class FieldCommissioningSettings
     {
         if (!positiveXInsertionConfirmed) throw new ArgumentException("新版方向与旧版相反：请核对+X卡入/-X退出，勾选新版方向并保存参数");
     }
-    public double ContactCycleBudget => contactStageTimeoutSeconds + exitStageTimeoutSeconds + tightenTimeoutSeconds + beforeTightenSeconds + beforeExitSeconds + 35;
+    public double ContactCycleBudget => ContactBudget(true) + ContactBudget(false) + tightenTimeoutSeconds + beforeTightenSeconds + beforeExitSeconds + 60 + 35;
     public double EffectiveInsertionSpeed => Math.Min(.4, contactSpeedMmS);
     public double EffectiveExitSpeed => Math.Min(.6, contactSpeedMmS);
     public string ContactEffectiveSummary =>
-        $"V2：卡入速度上限{EffectiveInsertionSpeed:F2}mm/s，段长≤{Math.Min(.10, contactStepMm):F2}mm；" +
+        $"V4：卡入速度上限{EffectiveInsertionSpeed:F2}mm/s，段长≤{Math.Min(.10, contactStepMm):F2}mm；" +
         $"退出速度上限{EffectiveExitSpeed:F2}mm/s，段长≤{Math.Min(.15, contactStepMm):F2}mm。\n" +
-        $"有载继续降速/缩步；轴向软停卡入{Math.Min(12, forceLimitN * .6):F1}N/退出{Math.Min(18, forceLimitN * .6):F1}N；" +
-        $"搜索触发{Math.Min(12, contactLateralTrigger):F2}/解除{Math.Min(Math.Min(8, contactLateralClear), Math.Min(12, contactLateralTrigger) * .65):F2}（加权评价）；最多8轮、横向偏移≤0.30mm。\n" +
-        "JSON速度/步长为请求上限，不是实际平均速度；逐段查询/停止与搜索耗时另计。";
+        "联合轴向/横向/合力/力矩减载；平移试探0.025mm，最多12轮/20s，总搜索路径≤1.20mm、横向偏移≤0.30mm。\n" +
+        "微倾/齿位找正未启用，不影响普通装配。预算0为自动估算；速度/步长为上限，人工确认等待另计。";
     public static void Range(float x, float min, float max, string name)
     {
         if (float.IsNaN(x) || float.IsInfinity(x) || x < min || x > max)
@@ -100,8 +100,8 @@ public sealed class FieldCommissioningSettings
         Range(insertionMm, 0, 100, "卡入距离"); Range(withdrawalMm, 0, 100, "退出距离");
         Range(contactSpeedMmS, 0.1f, 5, "接触速度"); Range(contactStepMm, 0.1f, 5, "接触步长");
         // V2实际段长还受有效速度*0.25s约束，不用未封顶的请求值计算段时长。
-        Range(contactStageTimeoutSeconds, 1, 600, "接触阶段超时"); Range(tightenTimeoutSeconds, 1, 300, "拧紧超时");
-        Range(exitStageTimeoutSeconds, 1, 600, "优化退出超时");
+        Range(contactStageTimeoutSeconds, 0, 600, "接触阶段超时"); Range(tightenTimeoutSeconds, 1, 300, "拧紧超时");
+        Range(exitStageTimeoutSeconds, 0, 600, "优化退出超时");
         Range(beforeTightenSeconds, 0, 60, "拧紧前等待"); Range(beforeExitSeconds, 0, 60, "退出前等待");
         Range(forceLimitN, 0.1f, 30, "力上限"); Range(momentLimitNm, 0.1f, 10, "力矩上限");
         Range(lateralLimitN, 0.1f, forceLimitN, "横向阈值");
@@ -125,39 +125,115 @@ public sealed class FieldCommissioningSettings
         }
         if (contactBudget) ValidateContactBudget(true, true);
     }
+    // 以下入口按实际动作使用，避免公共Validate把无关设备/阶段绑在一起。
+    public void ValidatePython()
+    {
+        if (string.IsNullOrWhiteSpace(pythonExecutable) || !Path.IsPathRooted(pythonExecutable) || !File.Exists(pythonExecutable))
+            throw new ArgumentException("请填写已安装Python的可执行文件绝对路径");
+    }
+    public void ValidateRobotMotion(bool jointMoves = true)
+    {
+        ValidateRobotConnection();
+        if (toolNumber < 0 || toolNumber > 50 || userNumber < 0 || userNumber > 50)
+            throw new ArgumentException("User/Tool编号必须为0~50");
+        if (jointMoves)
+        {
+            Range(robotSpeedPercent, 1, 10, "调试速度百分比");
+            if (robotSpeedPercent != Math.Truncate(robotSpeedPercent)) throw new ArgumentException("调试速度百分比必须为整数");
+            Range(jointToleranceDeg, .01f, 1, "关节到位误差"); Range(jointTimeoutSeconds, 1, 600, "关节超时");
+            Range(maxJointStepDeg, .01f, 10, "规划采样步长");
+        }
+        Range(forceLimitN, .1f, 30, "力上限"); Range(momentLimitNm, .1f, 10, "力矩上限");
+        Range(lateralLimitN, .1f, forceLimitN, "横向硬限");
+        if (jointMinDeg == null || jointMaxDeg == null || jointMinDeg.Length != 6 || jointMaxDeg.Length != 6)
+            throw new ArgumentException("关节上下限分别必须填写6个角度");
+        for (int i = 0; i < 6; i++)
+        {
+            Range(jointMinDeg[i], -360, 360, "关节下限"); Range(jointMaxDeg[i], -360, 360, "关节上限");
+            if (jointMinDeg[i] >= jointMaxDeg[i]) throw new ArgumentException("实物运行前必须依据设备填写六轴关节上下限");
+        }
+    }
+    public void ValidateVision()
+    { Range(visionJ1Deg, -5, 5, "J1偏移"); Range(visionJ2Deg, -5, 5, "J2偏移"); }
+    public void ValidateToolConnection()
+    {
+        if (!IPAddress.TryParse(toolIp, out _) || toolPort < 1 || toolPort > 65535)
+            throw new ArgumentException("电批IP/端口无效");
+    }
+    public void ValidateChassis()
+    {
+        if (!IPAddress.TryParse(chassisIp, out _)) throw new ArgumentException("底盘IP无效");
+        Range(chassisTimeoutSeconds, 1, 600, "底盘超时"); Range(chassisStartTimeoutSeconds, 1, 60, "底盘启动超时");
+        Range(chassisSpeedMS, .01f, .3f, "底盘速度"); Range(chassisTurnRadS, .01f, .5f, "底盘角速度");
+        if (useLegacyChassisTiming) (legacyChassisTiming ?? (legacyChassisTiming = new ChassisLegacyTiming())).Validate();
+    }
+    public void ValidateLift()
+    {
+        if (!IPAddress.TryParse(liftIp, out _) || liftPort < 1 || liftPort > 65535) throw new ArgumentException("升降IP/端口无效");
+        Range(liftSpeedMmS, 1, 50, "升降速度"); Range(liftMinMm, -10000, 10000, "升降下限"); Range(liftMaxMm, -10000, 10000, "升降上限");
+        if (liftMaxMm <= liftMinMm) throw new ArgumentException("包含升降任务，须填写实际行程上下限");
+    }
+    public void ValidateContactParameters()
+    {
+        Range(contactSpeedMmS, .1f, 5, "接触速度"); Range(contactStepMm, .001f, 5, "接触步长");
+        Range(forceLimitN, .1f, 30, "力上限"); Range(momentLimitNm, .1f, 10, "力矩上限");
+        Range(lateralLimitN, .1f, forceLimitN, "横向硬限");
+        Range(contactLateralTrigger, .01f, 30, "横向搜索触发评价值");
+        Range(contactLateralClear, .001f, contactLateralTrigger, "横向搜索解除评价值");
+        if (contactLateralClear >= contactLateralTrigger) throw new ArgumentException("横向解除值必须小于触发值");
+    }
+    public void ValidateTightening()
+    {
+        ValidateToolConnection();
+        Range(tightenTimeoutSeconds, 1, 300, "拧紧超时");
+        Range(beforeTightenSeconds, 0, 60, "拧紧前等待"); Range(beforeExitSeconds, 0, 60, "退出前等待");
+    }
+    public double ContactBudget(bool insert)
+    {
+        float distance = insert ? insertionMm : withdrawalMm;
+        float configured = insert ? contactStageTimeoutSeconds : exitStageTimeoutSeconds;
+        string stage = insert ? "卡入" : "退出";
+        double speed = insert ? EffectiveInsertionSpeed : EffectiveExitSpeed;
+        Range(distance, 0, 100, stage + "距离"); Range(configured, 0, 600, stage + "超时（0=自动）");
+        Range(contactSpeedMmS, .1f, 5, "接触速度"); Range(contactStepMm, .001f, 5, "接触步长");
+        double theoretical = distance / speed;
+        if (configured > 0)
+        {
+            if (configured <= theoretical) throw new ArgumentException($"V4{stage}：行程{distance:F2}mm、有效速度≤{speed:F2}mm/s，理论至少{theoretical:F1}s，显式时限仅{configured:F1}s；尚未下发运动。请核对时限，或设0使用自动预算。");
+            return configured;
+        }
+        double step = Math.Min(Math.Min(insert ? .10 : .15, contactStepMm), speed * .25);
+        // 历史现场逐段查询/停止约0.28~0.29s；0.35s仅为估时，不承诺带载平均速度。
+        double suggested = Math.Ceiling(theoretical + Math.Ceiling(distance / step) * .35 + 20 + 10);
+        if (suggested > 600) throw new ArgumentException($"{stage}自动预算{suggested:F0}s超过600s，请核对行程/参数");
+        return suggested;
+    }
+    public FieldCommissioningSettings ResolveContactBudgets(bool insert, bool withdraw)
+    {
+        ValidateContactParameters();
+        var copy = Copy();
+        if (insert) copy.contactStageTimeoutSeconds = (float)ContactBudget(true);
+        if (withdraw) copy.exitStageTimeoutSeconds = (float)ContactBudget(false);
+        return copy;
+    }
     // 保存/连接/纯关节运行不执行接触，不能被另一阶段的预算挡住。
     // 实际接触入口及Python启动入口另按将执行的方向检查，不削弱实际运动保护。
     public void ValidateContactBudget(bool insert, bool withdraw)
     {
-        Range(contactSpeedMmS, .1f, 5, "接触速度");
-        if (insert) CheckContactBudget(insertionMm, EffectiveInsertionSpeed, contactStageTimeoutSeconds, "卡入", "contactStageTimeoutSeconds", 1);
-        if (withdraw) CheckContactBudget(withdrawalMm, EffectiveExitSpeed, exitStageTimeoutSeconds, "退出", "exitStageTimeoutSeconds", 90);
-    }
-    private static void CheckContactBudget(float distance, double speed, float budget, string stage, string field, float minimum)
-    {
-        Range(distance, 0, 100, stage + "距离"); Range(budget, minimum, 600, stage + "超时");
-        double theoretical = distance / speed;
-        if (budget <= theoretical)
-            throw new ArgumentException($"V2{stage}：行程{distance:F2}mm，有效速度上限{speed:F2}mm/s，" +
-                $"理论至少{theoretical:F1}s，但{field}={budget:F1}s。尚未下发运动；请核对行程并补足预算（查询/停止/搜索另计），或使用面板“补足V2预算并保存”。");
+        if (insert) ContactBudget(true);
+        if (withdraw) ContactBudget(false);
     }
     // 只在操作者显式点击时补足；不自动改行程、速度、方向许可或任何力限。
     // +30s仅为初始余量，不是对逐段查询/搜索耗时的完成保证。
     public void SupplementContactBudgets()
     {
-        Validate(false, false);
-        float insert = SuggestedContactBudget(insertionMm / EffectiveInsertionSpeed);
-        float exit = SuggestedContactBudget(withdrawalMm / EffectiveExitSpeed);
+        ValidateContactParameters();
+        var automatic = Copy(); automatic.contactStageTimeoutSeconds = automatic.exitStageTimeoutSeconds = 0;
+        float insert = (float)automatic.ContactBudget(true);
+        float exit = (float)automatic.ContactBudget(false);
         contactStageTimeoutSeconds = Math.Max(contactStageTimeoutSeconds, insert);
         exitStageTimeoutSeconds = Math.Max(exitStageTimeoutSeconds, exit);
         ValidateContactBudget(true, true);
-    }
-    private static float SuggestedContactBudget(double theoretical)
-    {
-        double suggested = Math.Ceiling(Math.Max(90, theoretical + 30));
-        if (suggested > 600)
-            throw new ArgumentException("按当前行程/有效速度补足预算将超过600s；请现场重新核对行程，不能通过放宽速度/力限绕过。");
-        return (float)suggested;
     }
     public void CheckJoints(double[] joints)
     {

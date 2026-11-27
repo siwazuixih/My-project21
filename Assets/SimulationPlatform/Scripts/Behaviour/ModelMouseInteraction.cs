@@ -35,13 +35,18 @@ public class ModelMouseInteraction : MonoBehaviour, IPointerDownHandler, IPointe
     [Range(0.01f, 0.99f)]
     public float scaleDamping = 0.7f;
     
-    [Tooltip("摄像头移动速度")]
-    public float cameraMoveSpeed = 0.5f;
-    [Tooltip("摄像头最小距离")]
+    [Tooltip("每格滚轮的缩放比例（0.25 = 每格拉近/推远 25%）")]
+    public float zoomStepRatio = 0.25f;
+    [HideInInspector] public float cameraMoveSpeed = 0.5f;
+    [Tooltip("摄像头最小距离（运行时按模型尺寸自动调整）")]
     public float minCameraDistance = 1.0f;
-    [Tooltip("摄像头最大距离")]
+    [Tooltip("摄像头最大距离（运行时按模型尺寸自动调整）")]
     public float maxCameraDistance = 20.0f;
 
+    [SerializeField] private bool frameModelBounds;
+    private Vector3 localBoundsCenter;
+    private Vector3 CameraPivot => frameModelBounds && modelTransform != null
+        ? modelTransform.TransformPoint(localBoundsCenter) : modelTransform.position;
     private RawImage modelDisplayImage;  // 显示模型的RawImage
     private bool isDragging = false;     // 是否正在拖拽
     private Vector2 lastMousePos;        // 上一帧鼠标位置
@@ -77,16 +82,12 @@ public class ModelMouseInteraction : MonoBehaviour, IPointerDownHandler, IPointe
 
     private void Update()
     {
-        if (UIUtil.IsPointerOverUI()) return;
         if (modelTransform == null) return;
 
-        // 处理鼠标旋转
+        // 预览图本身就是 UI 元素，不能用“指针是否在 UI 上”来拦截交互：
+        // 旋转只在按下拖拽时生效，滚轮只在指针位于本预览图上时生效。
         HandleMouseRotation();
-
-        // 处理鼠标滚轮缩放
         HandleMouseScroll();
-
-        // 应用平滑的旋转和缩放
         ApplySmoothTransform();
     }
 
@@ -123,14 +124,23 @@ public class ModelMouseInteraction : MonoBehaviour, IPointerDownHandler, IPointe
         float scrollDelta = Input.GetAxis("Mouse ScrollWheel");
         if (scrollDelta != 0 && IsPointerOverModelImage() && modelCamera != null)
         {
-            Debug.Log($"鼠标滚轮输入: {scrollDelta}");
-            // 计算目标摄像头距离
-            targetCameraDistance -= scrollDelta * cameraMoveSpeed;
-            // 限制摄像头距离范围
-            targetCameraDistance = Mathf.Clamp(targetCameraDistance, minCameraDistance, maxCameraDistance);
-            Debug.Log($"targetCameraDistance: {targetCameraDistance}, minCameraDistance: {minCameraDistance}, maxCameraDistance: {maxCameraDistance}");
-
+            ApplyZoom(scrollDelta);
         }
+    }
+
+    /// <summary>
+    /// 按当前距离的比例缩放：Unity 每格滚轮约 0.1，即每格缩放 zoomStepRatio 的比例。
+    /// 用比例而不是固定距离，大模型和小模型的滚轮手感一致。
+    /// </summary>
+    private void ApplyZoom(float scrollDelta)
+    {
+        float notches = scrollDelta / 0.1f;
+        float factor = Mathf.Clamp(1f - notches * zoomStepRatio, 0.05f, 20f);
+
+        targetCameraDistance = Mathf.Clamp(
+            targetCameraDistance * factor,
+            minCameraDistance,
+            maxCameraDistance);
     }
 
     /// <summary>
@@ -146,22 +156,24 @@ public class ModelMouseInteraction : MonoBehaviour, IPointerDownHandler, IPointe
             Mathf.DeltaAngle(currentRotation.y, targetRotation.y),
             0
         );
+        Vector3 previousCenter = CameraPivot;
         modelTransform.localEulerAngles += currentRotation * (1 - rotateDamping);
+        if (frameModelBounds) modelTransform.position += previousCenter - CameraPivot;
 
         // 平滑调整摄像头距离
         if (modelCamera != null && modelTransform != null)
         {
             // Debug.Log($"目标摄像头距离: {targetCameraDistance}");
             // 计算当前摄像头到模型的距离
-            float currentDistance = Vector3.Distance(modelCamera.transform.position, modelTransform.position);
+            float currentDistance = Vector3.Distance(modelCamera.transform.position, CameraPivot);
             // 计算距离差并应用阻尼
             float distanceDelta = targetCameraDistance - currentDistance;
             float newDistance = currentDistance + distanceDelta * (1 - scaleDamping);
             
             // 计算摄像头方向
-            Vector3 direction = (modelCamera.transform.position - modelTransform.position).normalized;
+            Vector3 direction = (modelCamera.transform.position - CameraPivot).normalized;
             // 设置新的摄像头位置
-            modelCamera.transform.position = modelTransform.position + direction * newDistance;
+            modelCamera.transform.position = CameraPivot + direction * newDistance;
         }
     }
 
@@ -223,13 +235,8 @@ public class ModelMouseInteraction : MonoBehaviour, IPointerDownHandler, IPointe
             modelTransform.localEulerAngles = Vector3.zero;
         }
         
-        // 重置摄像头距离
-        if (modelCamera != null)
-        {
-            // targetCameraDistance = 5.0f; // 默认距离
-            targetCameraDistance = Vector3.Distance(modelCamera.transform.position, modelTransform.position);
-
-        }
+        // 同步当前相机距离，并按模型尺寸放宽缩放范围，避免首次滚轮被强行拉近
+        SyncCameraDistance();
     }
 
     /// <summary>
@@ -243,9 +250,68 @@ public class ModelMouseInteraction : MonoBehaviour, IPointerDownHandler, IPointe
         
         if (modelCamera != null && modelTransform != null)
         {
-            Vector3 direction = (modelCamera.transform.position - modelTransform.position).normalized;
-            modelCamera.transform.position = modelTransform.position + direction * distance;
+            Vector3 direction = (modelCamera.transform.position - CameraPivot).normalized;
+            modelCamera.transform.position = CameraPivot + direction * distance;
         }
+    }
+    /// <summary>
+    /// 外部（刷新视角/聚焦）移动相机后同步目标距离，
+    /// 避免下一帧平滑逻辑把相机拉回旧距离。
+    /// </summary>
+    public void SyncCameraDistance()
+    {
+        if (modelCamera == null || modelTransform == null)
+        {
+            return;
+        }
+
+        bool hasRadius = TryGetModelRadius(out float radius);
+        float distance = Vector3.Distance(modelCamera.transform.position, CameraPivot);
+        if (distance <= 0.0001f)
+        {
+            return;
+        }
+
+        targetCameraDistance = distance;
+
+        // 按模型尺寸设置缩放范围，避免大模型推不出去、小模型拉不进来
+        if (hasRadius)
+        {
+            minCameraDistance = Mathf.Max(radius * 0.1f, 0.001f);
+            maxCameraDistance = Mathf.Max(radius * 20f, distance * 1.5f);
+        }
+        else if (maxCameraDistance < distance)
+        {
+            maxCameraDistance = distance * 2f;
+        }
+    }
+
+    /// <summary>
+    /// 取模型包围球半径，用于推导缩放范围。
+    /// </summary>
+    private bool TryGetModelRadius(out float radius)
+    {
+        radius = 0f;
+        if (modelTransform == null)
+        {
+            return false;
+        }
+
+        Renderer[] renderers = modelTransform.GetComponentsInChildren<Renderer>();
+        if (renderers.Length == 0)
+        {
+            return false;
+        }
+
+        Bounds bounds = renderers[0].bounds;
+        for (int i = 1; i < renderers.Length; i++)
+        {
+            bounds.Encapsulate(renderers[i].bounds);
+        }
+
+        localBoundsCenter = modelTransform.InverseTransformPoint(bounds.center);
+        radius = Mathf.Max(bounds.extents.magnitude, 0.001f);
+        return true;
     }
     #endregion
 }

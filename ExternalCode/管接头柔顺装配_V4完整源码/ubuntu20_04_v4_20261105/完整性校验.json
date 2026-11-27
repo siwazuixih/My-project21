@@ -1,0 +1,133 @@
+{
+  "version": "v4-20261105",
+  "files": {
+    "action_lock.py": {
+      "sha256": "72a6b65f886dca0754c69bdee83cb629a35e36c191d0061fbe4fd2c70509afcd",
+      "bytes": 1841
+    },
+    "action_result.py": {
+      "sha256": "6d4c217b2180f0d9966436e48251fbf24d57f661797e545e04f9cf9113b89168",
+      "bytes": 1614
+    },
+    "assembly_config.json": {
+      "sha256": "85c3e9cc2fc41ded3147c1a74f7640bd4c10f8e12881d467b3057cfc72c0e471",
+      "bytes": 548
+    },
+    "assembly_workflow.py": {
+      "sha256": "27e7f85f1b775b927319fbb62c9395bf4a56b8739fedc654cf8283573e57afa7",
+      "bytes": 4285
+    },
+    "bounded_motion.py": {
+      "sha256": "1f448f9d54c7e18cc64ffe5aa61cfe7c5641810860e988f89bf7f5817f16e27d",
+      "bytes": 13160
+    },
+    "compliance_config.json": {
+      "sha256": "2a72169b5737f5867cbcba2ebdb4866c003f4e8bcd6fe29487b19bbd1eac3876",
+      "bytes": 836
+    },
+    "compliance_profile.py": {
+      "sha256": "4bcf122d3d43043063389d5fe857701d41da3f06e913291bd9a49c25f50e263f",
+      "bytes": 1998
+    },
+    "compliant_controller.py": {
+      "sha256": "f5b6813b4104ee48a440ea70c1f29b9e97d30d9a1bf343a4727872f99b76372f",
+      "bytes": 15763
+    },
+    "contact_session.py": {
+      "sha256": "a39ab1d87eaad75ac4cb90d6281069668e52ed8b824c5b359f39947d3c1676b7",
+      "bytes": 3855
+    },
+    "cr10af_exit_optimized.py": {
+      "sha256": "a48a01d6a594d41c6b59af4379a97ccacbf19e28cdce9bbd911f0d1f0e06148e",
+      "bytes": 79
+    },
+    "cr10af_hybrid_x.py": {
+      "sha256": "6f6753fc70a14dab9472245de944478b2f47657c26af0d7ab2ca024a7a795286",
+      "bytes": 26135
+    },
+    "driver_settings_readonly.py": {
+      "sha256": "4e0916737ba78b73311ef053797a5f878519fb4075f8546c619b9376f640a366",
+      "bytes": 3943
+    },
+    "operator_panel.py": {
+      "sha256": "5dc09e3bee914d25f224d22413114865139125efdcf3050c83ace553d06e8f00",
+      "bytes": 16155
+    },
+    "requirements.txt": {
+      "sha256": "4141eccf2508615dcabaf8d1980068dd3545e1a6dc7cb9be660524e5f6e0e255",
+      "bytes": 81
+    },
+    "run.py": {
+      "sha256": "81c4667c93c01ce902004d94d7c117632a930fe7565534a381ca51d13dce2bde",
+      "bytes": 6526
+    },
+    "servo_tcp_client_fault_control_v26_28Nm_abnormal_stop_only.py": {
+      "sha256": "d1a27aeda2f1fbe22577362c390ce50625df5651529dbdd2cb02db0b31bb9a03",
+      "bytes": 63252
+    },
+    "stop_runtime.py": {
+      "sha256": "7ab685c28940f23898e1af2bfbb8692f764613125bf837d7b965436bc4390283",
+      "bytes": 1161
+    },
+    "tests/test_complete.py": {
+      "sha256": "34e330528826564998feda976ab6c6857b83f08f478e88c29d4be4a50558d547",
+      "bytes": 3139
+    },
+    "tests/test_compliance_v2.py": {
+      "sha256": "1188050eaf47869df83ef3e7a64d413b49b3428dd2e6a2f2d40b44490384ffce",
+      "bytes": 3582
+    },
+    "tests/test_exit_optimization.py": {
+      "sha256": "8ffd3ea20c6ab68ea69a16000046ce422728f9a046ca9622996b9cbb597140c0",
+      "bytes": 6803
+    },
+    "tests/test_force_compat.py": {
+      "sha256": "2534e6562be88d6276672931a2f7b641a4df5aa5315d6a0c2f84e33005b78e3d",
+      "bytes": 4285
+    },
+    "tests/test_offline.py": {
+      "sha256": "58de4acbb2b3e6c4cbbb1df55c0fa78d9536ab739fcee1e5704c09e1a28e2258",
+      "bytes": 6035
+    },
+    "tests/test_v3.py": {
+      "sha256": "0b98dca0f1ea531113251b6edc9a824c2cfd1bfd800ad50d71c16d81b8039e95",
+      "bytes": 10678
+    },
+    "tests/test_v4.py": {
+      "sha256": "27153322d5a11abf5d14a5770ea8e2053c6823f5a1515307df612def2f53a3b3",
+      "bytes": 13675
+    },
+    "tests/test_x_direction.py": {
+      "sha256": "f6f5dd025edcc0910370c26b23ea2093b51d8203dee02a6939a98c17ac278f29",
+      "bytes": 2116
+    },
+    "v55_alignment.py": {
+      "sha256": "e85a7d4475db8a8b806de19636e2dd8ce763140a65f614f4e98442f3e2715124",
+      "bytes": 14504
+    },
+    "VERSION.txt": {
+      "sha256": "4334aef5ddbfb086255a5fab72991c83b46df1e9116006526943ff05622accc3",
+      "bytes": 158
+    },
+    "低速找正现场调试说明.md": {
+      "sha256": "46f5f79b2f627f2f3256e50520ca26aa03e0b96bb85171c807e316f96dabe2e6",
+      "bytes": 5462
+    },
+    "使用方法.txt": {
+      "sha256": "f6ea4b5b111376b0a801128c69fab49ed4aa1ad06a4b6ccae89b6d2c1350c088",
+      "bytes": 8776
+    },
+    "停止并退出.sh": {
+      "sha256": "9d2076efc43c91c5398feef6f993e5e8c0207aa61e48856c0096c595eaafccb7",
+      "bytes": 79
+    },
+    "打开控制面板.sh": {
+      "sha256": "08d517744cc9d3d14eed491c21dfbb1877aac085c7b0be35a751f038e0573508",
+      "bytes": 207
+    },
+    "首次安装并打开.sh": {
+      "sha256": "b7fbe160b03477984c0d0ac1a4b6cbed345f0b5a325379c3b6fc76ad8957f4b4",
+      "bytes": 302
+    }
+  }
+}

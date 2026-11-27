@@ -68,12 +68,14 @@ public partial class ConnectCommander
             {
                 if (task.type == TaskType.Lift)
                 {
+                    settings.ValidateLift();
                     if (liftTCP == null || settings.liftMaxMm <= settings.liftMinMm)
                         throw new InvalidOperationException("包含升降任务，必须绑定升降并填写实际行程上下限");
                     FieldCommissioningSettings.Range(task.targetLiftHeight * liftTCP.simToRealScale, settings.liftMinMm, settings.liftMaxMm, "升降目标毫米");
                 }
                 if (task.type == TaskType.Chassis)
                 {
+                    settings.ValidateChassis();
                     if (task.chassisPoints.Count < 2 || task.initialForward.sqrMagnitude < 0.00001f ||
                         float.IsNaN(task.initialForward.sqrMagnitude) || float.IsInfinity(task.initialForward.sqrMagnitude))
                         throw new InvalidOperationException("底盘缺少路径或初始朝向");

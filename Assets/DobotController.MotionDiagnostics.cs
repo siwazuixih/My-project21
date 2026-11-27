@@ -136,7 +136,7 @@ public partial class DobotController
     private async Task BeginDiagnosticStageAsync(RobotRequest request)
     {
         if (!measurementClock.IsRunning) measurementClock.Start();
-        if (request.stage != "INSERTING" && request.stage != "EXITING") throw new ArgumentException("无效运动测量阶段");
+        if (request.stage != "INSERTING" && request.stage != "EXITING" && request.stage != "UNLOADING") throw new ArgumentException("无效运动测量阶段");
         RunDataCapture.Current?.Phase("接触/" + request.stage);
         if (!Finite(request.planned_distance_mm) || request.planned_distance_mm < 0 || request.planned_distance_mm > 100)
             throw new ArgumentException("无效测量距离");

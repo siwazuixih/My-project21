@@ -1,0 +1,22 @@
+{
+  "version": "v4-20261105",
+  "driver_ip": "192.168.192.21",
+  "driver_port": 1200,
+  "alignment": {
+    "commissioned": false,
+    "group": null,
+    "approved_profile_sha256": null,
+    "unit_code": null,
+    "setting_torque_nm_per_count": null,
+    "max_speed_rpm": null,
+    "max_torque_nm": null,
+    "max_angle_deg": null,
+    "device_angle_limit_verified": false,
+    "max_runtime_s": 20.0
+  },
+  "release": {
+    "mode": "manual_confirm",
+    "fixed_wrench_feedback_configured": false,
+    "opening_home_feedback_configured": false
+  }
+}

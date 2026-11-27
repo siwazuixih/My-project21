@@ -1,5 +1,91 @@
 # Project Context
 
+### 2026-11-27 当前集成版 GitHub 备份教学准备
+
+- 当前 integration/wulaoshi-ui-20261112，HEAD f22d6b4，新 UI/运行记录/底部按钮/设备快捷连接及 V4 移植尚未提交；GitHub 尚无同名集成分支，release/software-v1.0 仍为旧备份。
+- 教程 PUBLISH_2026-11-27.md 供用户逐步操作并理解每条命令：提交 .codex/Assets/ExternalCode/tests，push -u 当前集成分支，建议附注标签 v1.12-test.20261127，三处哈希核对；保留旧发布分支和标签。助手未代执行 Git 写入，后续须以实际远端核对确认是否上传成功。
+
+### 2026-11-12 当前已集成V4/接口6，调试与正式共用
+
+- 用户已授权按方案移植并参考历史适配；当前策略contact-recovery-v4-20261105、接口6，详见TIGHTENING_V4_MIGRATION_2026-11-12.md。FieldPanel/Servo/ContactCycle仍是共用链路，机器人TCP继续Unity独占；顶层compliant_controller/profile/config、contact_plan、assembly_workflow为运行副本，原V4目录/ZIP不改。旧cr10af底座/V2兼容方法保留，实际周期调用新controller，不因底座旧标题误判未移植。
+- V4软载荷联合减载/有界Y/Z搜索和独立泄力已接入，微倾/低速找正本轮关闭且不挡普通动作；不复制独立Tk/直连TCP/第二套状态锁。准备→卡入→套接确认→拧紧OK并停转→固定扳手释放→泄力→退出路径→退出→脱离→开口→避让确认后才结束周期/允许原返程。正式粗定位准备一次确认传入周期；UI用原服务按钮显示当前机械事件，并有收起面板提示。机构释放/复位及最终侧移仍人工核定，无新增执行器或未知避让轨迹。
+- Settings的生产入口按动作拆分，保存/连接与未用运动域无关；纯接触不查关节轨迹节奏/视觉，实际使用底盘/升降才校验/监控/停止它们。预算0自动估算、旧显式上限保留，例20mm默认150/111s，C#/Python与外层一致，人工等待单独计；不暗改现场JSON/机械参数。V4所选配置启动前冻结，关闭微倾和未用退出配置不挡卡入；电批时限只在有效拧紧任务准备时更新。
+- 接触记录仍固定persistentDataPath。成功卡入/泄力awaiting_exit可同一服务、相同身份确认后继续泄力/退出；重启不继承控制权。新接触未动即取消可清假锁，续退未动即取消必须保留上次接触。停止/释放失败不成功，异常记录仍需原人工解除/只读复核。GetForce、实际位移/坐标、expected_target、正常停止/取消分离、首因/ToolTrace均保留；未知扭矩单位不按Nm解释并记录具体单位。
+- Python153含完整20mm（111.883s）全通过，C#384（129+129+22+98+6）、隔离Unity原SemiAutomatic+61项V4确认/参数检查通过，实际Python服务＋本机假设备的V4/工具/隔离smoke通过。网络仅回环且Python拒绝非回环，无现场设备/生产库/Unity Play；源级结果不是实机工艺验收。证据/tmp/wulaoshi-v4-migration-20261112。
+- 构建必需复制compliance_config.json、顶层Python及V4说明；新增Editor检查有meta，无需Inspector新绑定。场景/Prefab/既有meta/ProjectSettings/Packages/现场JSON及既有UI工作保持，未打包/暂存/提交推送。下步退出Play导入、非Play可跑Tools/Validation/V4 contact UI and parameters，完整构建新目录/安全关闭旧服务，现场核对两入口、预算、确认/继续/停止/重启、真实反馈/避让/返程起点及零反馈根因。
+
+### 2026-11-12 V4移植方案与避免误阻断约束（未实施）
+
+- 方案TIGHTENING_V4_MIGRATION_PLAN_2026-11-12.md：复用Unity机器人IO、Python电批服务、调试/正式共用流程与sessionSettings，适配V4算法和分阶段工序，不复制独立GUI/直接设备TCP/目录锁，不另起通用调度框架。运行版仍V2/接口5，本轮只文档。
+- Settings.Validate广域校验仍可能因不相关设备/Python/运动域阻断；已有ValidateRobotConnection和接触预算解耦保留。按所选动作检查，未配置可选找正/微倾只使相应功能不可用，未使用设备和其他阶段预算不能阻断基础动作；动态设备就绪/范围/反馈/停止必须在执行端复核。
+- 两入口和各层共用阶段参数/预算解释：缺省自动计划、建议值、显式上限分开，不隐式覆盖用户JSON/机械参数。V4所需机械确认按真实事件设置，不重复每个小步；阶段完成≠整套成功，停止失败不释放未确认停止的控制权。验收必须含有效路径可运行、选用范围隔离、旧JSON/可选关闭/正常继续和故障拒绝。当前无Editor/Inspector操作，下步按IO适配→动作校验/预算→共用工序→正反用例推进。
+
+### 2026-11-12 新交付V4源码完成分析，运行版未替换
+
+- 原件ExternalCode/管接头柔顺装配_V4完整源码/ubuntu20_04_v4_20261105（v4-20261105）及ZIP33文件一致，32清单哈希/23Python AST通过；报告TIGHTENING_V4_REVIEW_2026-11-12.md。隔离93测试92通过1桌面跳过，父/子进程禁真实socket，网络调用0，未运行原件GUI/服务/设备。
+- 新工序分离卡入、套接确认、只拧紧、固定扳手释放确认、泄力、退出/脱离确认、开口复位与最终避让确认；联合轴向/横向/合力/力矩减载，有界Y/Z搜索，新增但默认关闭的Ry/Rz微倾和低速专用组齿位找正。旧Auto Cycle及自动反转回位被禁用，不提供夹持机构控制或最终侧向避让轨迹，现有全流程需同步改编排而非只换算法文件。
+- 无当前Unity服务/曲线/configure_contact/auto_cycle接口；run_exit五参变两参并直接创建设备TCP，端点环境变量、JSON与状态路径不同，不能覆盖。保持现有Unity独占IO、User/Tool/坐标检查、完整周期停止互锁及tool_io诊断，后续将V4纯算法/状态机接入共用调试/正式链路。
+- 预算仅在未显式指定时默认至少90s，仍非全局自动补时；20mm显式12s计划可接受，执行deadline仍保留。假Plant复现Stop异常仍completed且阶段记录删除，低层blocked reset未统一查活PID（顶层action_lock另有保护），移植须保留现有恢复/失败保护。零反馈实际根因未获排除。
+- 用户本轮仅要求分析：只新增报告与更新记忆，当前运行版仍集成V2/接口5；原件、代码/配置/Unity资源不变，未Play/打包/提交推送。后续先确定共用流程/预算适配，保持找正/微倾关闭；暂无Inspector操作。
+
+### 2026-11-12 拧紧调试/正式全流程共用修复核实（用户要求先不修改）
+
+- 后续追问的准确表述：没有实现全局自动迁移/补足旧预算；预算校验已覆盖正式全流程，显式补足保存后的共享参数也供正式流程使用。区分“自动改旧值未做”和“正式入口遗漏接入”，不能笼统回答“全流程没修”。继续等待新程序，不修改运行代码或配置。
+
+- RunScene开始按钮仅调Simulation.StartRun，真实运行→同对象FieldCommissioningPanel.StartSemiAutomaticAsync→RunAsync；调试接触/单目标/连续与正式半自动模式均用ContactAsync→Servo.RunContactCycleAsync(false)→顶层Python auto_cycle。共享UnityRobotClient空preview修复、普通停止/取消分离和tool_io/ToolTrace诊断也被全流程使用，未发现只改调试入口的已知遗漏；10核心文件与f22d6b4备份一致，UI移植未覆盖后端。
+- 预算共用RunAsync按模式预检；补足预算按钮只是显式保存并更新同一configText，正式全流程不自动改旧JSON，外部改文件后需重读。电批零有效反馈根因仍无实证排除，退出调度耗时亦不等于已解决；不能拿模拟auto_cycle_sim或单电批forward/reverse当真实完整周期验收。
+- 当前源码只启动顶层V26主程序（无场景/Prefab Servo实例覆盖路径），完整接触回调由同一ContactCycle编排，接口5/profile contact-compliant-v2-20261029。源码状态不保证现场旧包/驻留服务已更新，待有部署证据再核对。
+- 本轮仅静态阅读/AST/哈希及记忆更新，未改运行代码/参数/现场JSON，未编译、Play、启动/停止服务或连接实物。用户明确等待新拧紧程序，下一步先统一审查新程序与共用后端契约，不提前修改旧实现；暂无Inspector操作。
+
+### 2026-11-12 设备窗口保留，并增加相邻的连接/断开快捷入口
+
+- DeviceConnectionPanel.InitializeToolbar仍将ConnectBtn设为“设备连接”收放窗口；原隐藏的ConnectBaseBtn/DisconnectBtn现在复用为“连接”“断开”，运行时替换整个ButtonClickedEvent防止旧持久回调串行触发。右侧排列设备连接152×38、连接80×38、断开80×38，间距12；原开始运行保持原位。无需新增场景对象或Inspector绑定。
+- 快捷按钮共用原ConnectAllAsync/DisconnectAll，范围为机械臂、底盘、升降缸；机械臂每次重读已保存JSON，另两类沿用窗口草稿。连接中/任务占用禁止重复连接，断开保留取消/原停止守卫；仿真模式回调拒绝操作，不自动上电、使能、重定位或启动服务。状态刷新只用缓存引用，销毁时清理监听。此前10-28“隐藏ConnectBaseBtn/DisconnectBtn”的行为已更新，详细窗口及其安全准备动作保持。
+- 修改Assets/DeviceConnectionPanel.cs及DeviceConnectionUiHarness的Program/Stubs；98项假设备检查通过。隔离Unity2022.3.62f2c1编译、15项真实场景UI检查及1080p/720p预览通过，证据/tmp/wulaoshi-quick-connect-20261112。没有Play、实际设备/网络或生产JSON操作，不将占位连接文字当作验收。用户停止Play等编译后进入真实运行页即可；原场景/meta/控制器和配置未改，未提交/推送。
+
+### 2026-11-12 运行页底部按钮布局补漏
+
+- 后续用户截图发现碰撞按钮遮住接头记录按钮，前轮预览漏看。RuntimeConsole.CreateToggleButton新增ReserveJointActionSpace，依据JointReplace的Replace/NoReplaces/Show/Hide按钮实际边界（含隐藏互斥状态）预留碰撞宽度和12单位间距；同一行已有视频/服务按钮一并右移，后创建沿日志新位置排列，重复初始化不持续移动。CreateColliderToggleButton使用日志宽度加间距定位。只改UI构建期，不增加Update查找或修改场景/动作逻辑。
+- 隔离Unity编译/12组布局182条断言通过，覆盖1080p/720p、三种记录按钮状态、两种UI创建顺序及与右侧运行按钮间距。证据/tmp/wulaoshi-toolbar-20261112；原UI_AUDIT及图库已标注这次后续修正，旧图不能代表最终底部栏。用户停止Play等编译后重进运行页手验，无新增Inspector绑定；未提交/推送，原四处缺失脚本及完整Play验收保留。
+
+### 2026-11-12 正式入口全UI检查完成，保留旧缺失脚本和Play验收项
+
+- 入口为LoginScene→MainScene→RunScene，旧Main只是备用。全UI报告见UI_AUDIT_2026-11-12.md，28图图库/tmp/wulaoshi-ui-audit-20261112/index.html；覆盖管理/用户/操作日志/历史详情/弹窗/运行UI，未将旧实验场景当正式入口验收。
+- 本轮9个运行时脚本修正：用户返回箭头/新建权限清空/部门占位/失败消息、Color32状态色、三类编辑页底部按钮右侧内缩、登录缺相机时的安全背景相机、日志过滤框右对齐避开标题。UIUtil.AlignFooterActions只在整页编辑入口调用；旧入口取消按钮为空则保留旧布局。无新增Inspector挂载或场景/Prefab修改，不改变存储/设备协议和运动逻辑。
+- 新增AllUiValidation.cs（Tools/Validation/All application UI (no hardware)，38项，拒绝Play）；隔离编译/84管理/19历史/半自动工具栏通过，设备UI81/底盘UI28/日志缓冲23项假设备测试通过。半自动验证修正过期按钮文案断言，生产服务未改。批量23图、独立日志图、历史6图已逐页检查，保留非Play预览边界；日志正文、3D/视频/曲线/真实导出仍需实际Play复查。
+- 正式入口4处迁移前Missing Script保留：LoginScene/Canvas/Background（459c5cadef233e844b2555df690203d6），MainScene/SimulationPlatform/TransformHandler（059a0c5ee9972d6409807807678e7d1f），MainScene/SimulationPlatform/Canvas/MainWindow（60200c7f21011fe47810158595ee976f），RunScene/SimulationPlatform/RunObject（a6bafa4d99f7fee4d917c3ba6030165a）。最后一个在21.1为DynamicEdgeArrowGuide，会建立常驻Canvas，因当前PointerCanvas而未直接恢复；其余来源待查。旧Main也有同两处主界面缺失。
+- 未Play、连接设备、改生产账号或数据库；预览中的连接状态是原占位文本。原meta/场景/Prefab/设置/后端哈希保持。当前集成分支未提交/推送，发布分支和v1.12-test.20261112仍f22d6b4；下一步人工验收及追溯旧脚本，不把本阶段写成全系统/实物验收。
+
+### 2026-11-12 运行记录列表与详情样式已统一
+
+- 用户明确要求继续修改后，已更新RunHistoryPanel动态布局：与新项目页一致的深色底、面包屑/标题色条、紧凑动作与筛选、独立分列表头、底部计数/页码及空状态；步骤详情保留摘要、采集值/未采集、数据状态、目录与ZIP入口。此前“记录页未适配”是本阶段之前的状态。
+- 修改RunHistoryPanel、TaskList、RunTypeChose、StepDetailPanel；新增RunHistoryTableLayout.cs及meta，只在视口尺寸变化时调整列宽/长文本行高，横向滚动同步表头，无Update查找。仍复用Resources/Run/History两行Prefab，不新增场景绑定或修改场景/Prefab/既有meta。
+- 来源筛选、50条分页、RunRecorder/数据库结构及设备逻辑保留；StepDetailPanel档案读取/打开/导出方法与本阶段前逐字节相同。仅时间/结果摘要改为中文展示，打开详情先清旧数据状态。原有公共入口未改名。
+- 隔离Unity2022.3.62f2c1编译与84项管理验证通过，扩展WulaoshiMigrationValidation覆盖样式、空状态、长摘要等。53条隔离LiteDB夹具的19项检查通过（50+3分页、26真实/27仿真筛选、实际详情/返回监听、实测与缺测、长文本/缩放/表头同步/空状态）；没有Play、硬件、生产库或真实导出操作。
+- 实际渲染1920×1080和1280×720，截图/测试帮助器/日志均在/tmp/wulaoshi-history-ui-20261112（帮助器源在/tmp测试副本Assets/Editor）。uGUI在非Play时强制显示滚动条，截图帮助器按包源码运行时bounds规则呈现显隐并显式驱动布局；生产配置是AutoHide，不将预览写成完整Play验收。
+- 用户停止当前Play、等待编译后重新进入项目→运行记录，手验筛选/翻页→详情/长说明→返回和有效档案目录/ZIP。引用全部运行时生成，无需Inspector挂载。未提交/推送；分支仍integration/wulaoshi-ui-20261112。
+
+### 2026-11-12 伍老师新管理UI已迁入（源码/场景完成，待Play及画面验收）
+
+- 当前分支integration/wulaoshi-ui-20261112，基线f22d6b4/v1.12-test.20261112。保存了上一轮未提交方案记录，本轮没有提交/推送/移动发布分支或标签。交接见MANAGEMENT_UI_MIGRATION_2026-11-12.md。
+- 新MainScene管理页支持项目/场景搜索、三列表10条分页、ProjectItem/SceneItem行、三类整页编辑及预览。24图片、新ProjectCell/SceneCell及配套样式已迁；通过/tmp隔离Editor工具按三个UI组生成和重绑，保留主场景身份、共享相机与模型宿主层级。所有原有meta未改，无重复GUID。
+- 项目“记录”继续接RunHistoryPanel.Open及当前Resources/Run/History资源，保留报告/数据导出；未导入老师旧静态历史面板、重复历史Prefab或SelectedObjectRecord。仿真/设备控制、历史后端、ProjectSettings/Packages/ExternalCode与备份哈希一致。
+- 用户再次确认记录页样式：现有“项目运行记录”和步骤详情仍是RunHistoryPanel动态创建的原布局，未做本轮新样式适配。老师不是没有设计：新旧交付的TaskTabPanel（175对象）/StepTaskPanel（139对象）整个序列化子树一致，TaskList/StepDetailPanel/TaskCell/StepCell也字节一致，说明本次未更新这两页。后续如统一视觉，应保留当前筛选、50条分页、详情/报告/ZIP逻辑，只适配记录列表和详情外观。
+- Project.Time、SceneModel.Time、GlbModel.FileName为可选兼容字段，旧XML缺字段可加载，场景列为保存时间；状态区分仿真完成、已下发、中断、停止、已收尾实物成功和旧历史成功，未知结果不猜成功/失败。输入仅做必填/有限数值格式检查，不改硬件范围。
+- ModelImport保留原碰撞OnModelLoaded顺序，新增最终OnPreviewReady仅编辑页定位；加载revision和实例化串行防止迟到回写。新预览围绕包围盒中心缩放并按比例调整距离/裁剪面，毫米模型检查通过。主/子菜单共用编辑返回保护，List缓存编辑引用，旧Main入口保留回退查找。
+- Unity隔离编译无C#错误，最新84项管理/旧XML/内存搜索分页/预览检查及原历史验证通过；中文空格GLB实际导入、两次保存、XML重开/文件重载、取消冒烟通过。无Play/设备/生产数据操作；组合冒烟退出阶段停滞后已回收自建进程，未把它当GUI或Player验收。
+- 用户截图暴露项目页灰底：ProjectManage父Image在子页迁移组外，旧白色alpha=0.392应按老师新场景为0。已只改MainScene该颜色字段，迁移工具显式复制父Image颜色，验证增加透明背景断言。1920×1080隔离实际渲染复现旧灰底并确认新深色背景，三条内存项目下方深蓝留白为原列表撑满窗口设计，未压缩或填充假数据。截图和日志在/tmp/wulaoshi-ui-background-20261112；当前用户Play须停止并重新打开MainScene后复查。
+- MainScene原有两处Missing Script（TransformHandler、MainWindow）ID/GUID/内容保持，位于迁移区域外，需后续单独核查。除项目页1080p隔离渲染外，其他页面字体/布局/分辨率、Play全流程、真实模型碰撞恢复及完整构建仍待人工验收。Editor可用Tools/Validation/Management UI migration (no hardware)复查；84项不启动设备。
+- 场景保持原CRLF风格，检查使用git -c core.whitespace=cr-at-eol diff --check，仅单次参数，不改Git配置。
+
+### 2026-11-12 新UI移植思路与备份确认（仅方案，未实施）
+
+- 已只读确认本地HEAD、GitHub release/software-v1.0和附注标签v1.12-test.20261112解引用均为f22d6b424ec585cff4270ebfcad2344b0a7d53d0；本轮开始工作区干净。上一节“上传未执行”是助手当时状态，当前备份已完成，不重复上传或移动标签。
+- 用户只要求先讨论思路，未开始资源导入、改代码/场景、建分支或移植。建议后续从该提交建独立集成分支，以当前工程为基础分批迁入老师管理UI；本轮仅更新记录。
+- 当前MainScene与老师上一版不同（39467/45807行），老师新版66613行，不能将其当成只含本次UI增量的可直接覆盖文件。拟通过Editor按项目/模型列表、整页编辑组迁入并重绑，保留当前场景GUID、共享相机与模型宿主/管理器；不改RunScene和设备控制链。
+- 当前记录页经RunHistoryPanel动态生成，含50条分页、报告目录和数据导出；老师场景静态TaskTabPanel/StepTaskPanel在当前场景不存在。新项目“记录”拟继续接现有Open入口，复用Resources/Run/History现有两Prefab，避免双面板和重复GUID；后续视觉统一不回退后端。
+- 兼容适配拟补Project.Time、SceneModel.Time、GlbModel.FileName可选字段及旧数据回退，保留现有快照/替换/碰撞/XML与日志流程；新状态区分仿真成功、已下发和实物结果。仅编辑页补必填/格式提示和最终预览相机回调，保留OnModelLoaded既有碰撞恢复时序，不影响仿真场景加载。
+
 ### 2026-11-12 合入新管理UI前的GitHub备份教学（未代执行上传）
 
 - 用户要求继续手动操作并理解每条命令。当前已在release/software-v1.0，HEAD及只读核对的GitHub实际同名分支均为e9062176009174a2a4eb813f09cd4d405497ed20；v1.12-test.20261028已经存在，不能继续照10月28日教程切分支/重复打旧标签。

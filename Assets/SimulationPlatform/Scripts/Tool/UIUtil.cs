@@ -8,6 +8,23 @@ using UnityEngine.UI;
 
 public class UIUtil
 {
+    /// <summary>整页编辑的底部按钮按从右到左排列，固定在父面板内侧。</summary>
+    public static void AlignFooterActions(params Button[] rightToLeft)
+    {
+        float rightInset = 24;
+        foreach (Button button in rightToLeft)
+        {
+            if (button == null) continue;
+            var rect = (RectTransform)button.transform;
+            float width = Mathf.Max(80, rect.rect.width);
+            rect.anchorMin = rect.anchorMax = new Vector2(1, .5f);
+            rect.pivot = new Vector2(1, .5f);
+            rect.sizeDelta = new Vector2(width, 38);
+            rect.anchoredPosition = new Vector2(-rightInset, 0);
+            rightInset += width + 12;
+        }
+    }
+
     public static bool IsPointerOverUI()
     {
         if (EventSystem.current == null)

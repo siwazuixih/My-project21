@@ -33,10 +33,13 @@ public sealed partial class DeviceConnectionPanel
         Check(p.Ports(0).Contains("30004") && p.robot.feedbackPort==30005,"opening shows JSON port without changing controller or connecting");
         Check(original.Persistent.Count==3,"original serialized event object not edited");
         Check(p.entry.GetComponentsInChildren<TMP_Text>(true)[0].text=="设备连接" && p.entry.GetComponentsInChildren<Text>(true)[0].text=="设备连接","both TMP and legacy labels renamed");
-        foreach(string name in new[]{"ConnectBaseBtn","DisconnectBtn","PowerOnBtn","EnableBtn","ResetBaseBtn"})
+        foreach(string name in new[]{"PowerOnBtn","EnableBtn","ResetBaseBtn"})
             Check(!p.ToolbarButton(name).gameObject.activeSelf,"duplicate toolbar instance hidden: "+name);
+        Check(p.quickConnect.gameObject.activeSelf && p.quickDisconnect.gameObject.activeSelf,"quick connection controls visible beside retained window entry");
+        Check(p.quickConnect.GetComponentsInChildren<TMP_Text>(true)[0].text=="连接" && p.quickConnect.GetComponentsInChildren<Text>(true)[0].text=="连接" &&
+            p.quickDisconnect.GetComponentsInChildren<TMP_Text>(true)[0].text=="断开" && p.quickDisconnect.GetComponentsInChildren<Text>(true)[0].text=="断开","quick controls rename both label types");
         Check(p.ToolbarButton("StartBtn").gameObject.activeSelf,"start-run entry not hidden");
-        Check(p.entry.Rect.anchoredPosition.x==-264 && p.entry.Rect.sizeDelta.x==152,"single device entry occupies compact right slot");
+        Check(p.entry.Rect.anchoredPosition.x==-448 && p.entry.Rect.sizeDelta.x==152,"retained device entry makes room for two shortcuts");
         p.RefreshAddressDisplays();
         Check(p.simulation.RobotIpInput.readOnly && p.simulation.ChassisIpInput.readOnly && p.simulation.RobotIpInput.text==p.robot.robotIP,"formal IP widgets are read-only mirrors");
         p.robot.robotIP="192.168.192.20";p.RefreshAddressDisplays();
@@ -44,6 +47,42 @@ public sealed partial class DeviceConnectionPanel
         p=Fresh();p.InitializeToolbar();p.TogglePanel();p.OnGUI();
         Check(GUI.enabled && p.robot.Connects==0,"drawing window sends no commands and restores GUI state");
         p.simulation.IsRealRunPage=false;p.OnGUI();Check(!p.visible,"not displayed in simulation mode");
+
+        p=Fresh();var oldConnect=p.ToolbarButton("ConnectBaseBtn").onClick;var oldDisconnect=p.ToolbarButton("DisconnectBtn").onClick;
+        oldConnect.Persistent.Add(()=>legacy++);oldDisconnect.Persistent.Add(()=>legacy++);
+        string savedConfiguration=File.ReadAllText(p.RobotConfigurationPath);
+        p.InitializeToolbar();p.quickConnect.onClick.Invoke();
+        Check(legacy==0 && p.robot.Connects==1 && p.chassis.Connects==1 && p.lift.Connects==1,"quick connect replaces legacy actions and uses shared three-device path");
+        Check(!p.visible && p.robot.feedbackPort==30004,"quick connect works with window closed and rereads saved robot endpoint");
+        Check(p.robot.PowerRequests+p.robot.EnableRequests+p.chassis.Relocations==0,"quick connect never powers, enables or relocates");
+        p.quickDisconnect.onClick.Invoke();
+        Check(legacy==0 && p.robot.Disconnects==1 && p.chassis.Disconnects==1 && p.lift.Disconnects==1,"quick disconnect uses shared disconnect path without legacy callbacks");
+        Check(File.ReadAllText(p.RobotConfigurationPath)==savedConfiguration,"shortcuts never rewrite saved configuration");
+        Check(oldConnect.Persistent.Count==1 && oldDisconnect.Persistent.Count==1,"reusing buttons leaves original serialized event objects untouched");
+        p.entry.onClick.Invoke();Check(p.visible && p.robot.Connects==1,"retained entry still opens detailed window without reconnecting");
+        p.InitializeToolbar();
+        Check(p.entry.onClick.Runtime.Count==1 && p.quickConnect.onClick.Runtime.Count==1 && p.quickDisconnect.onClick.Runtime.Count==1,"reinitialization does not duplicate shortcut or entry listeners");
+        p.OnDestroy();
+        Check(p.entry.onClick.Runtime.Count+p.quickConnect.onClick.Runtime.Count+p.quickDisconnect.onClick.Runtime.Count==0,"destroy detaches all three entry listeners");
+
+        p=Fresh();p.InitializeToolbar();p.robot.Pending=new();p.chassis.Pending=new();p.lift.Pending=new();
+        p.quickConnect.onClick.Invoke();
+        Check(!p.quickConnect.interactable && p.quickDisconnect.interactable && p.IsConnectionOperationInProgress,"pending quick connection disables repeat connect but allows cancellation");
+        p.quickConnect.onClick.Invoke();
+        Check(p.robot.Connects+p.chassis.Connects+p.lift.Connects==3,"repeated shortcut invocation does not duplicate pending attempts");
+        p.quickDisconnect.onClick.Invoke();await Task.Yield();p.Update();
+        Check(p.robot.Disconnects==1 && p.chassis.Disconnects==1 && p.lift.Disconnects==1 && !p.IsConnectionOperationInProgress,"quick disconnect cancels each pending device attempt");
+        Check(p.quickConnect.interactable,"connect becomes available again after cancellation");
+
+        p=Fresh();p.InitializeToolbar();FieldCommissioningPanel.Active=new FieldCommissioningPanel {MotionLocked=true};p.Update();
+        Check(!p.quickConnect.interactable && p.quickDisconnect.interactable,"workflow lock blocks shortcut connect and retains existing safe-stop route");
+        p.quickConnect.onClick.Invoke();p.quickDisconnect.onClick.Invoke();
+        Check(p.robot.Connects+p.chassis.Connects+p.lift.Connects+p.robot.Disconnects+p.chassis.Disconnects+p.lift.Disconnects==0 && FieldCommissioningPanel.Active.Stops==1,"busy disconnect requests original workflow stop instead of cutting transports");
+        p=Fresh();p.InitializeToolbar();p.simulation.IsRealRunPage=false;p.Update();p.quickConnect.onClick.Invoke();p.quickDisconnect.onClick.Invoke();
+        Check(!p.quickConnect.interactable && !p.quickDisconnect.interactable && p.robot.Connects+p.robot.Disconnects+p.chassis.Connects+p.chassis.Disconnects+p.lift.Connects+p.lift.Disconnects==0,"shortcut callbacks cannot operate devices from simulation mode");
+        p=Fresh();p.InitializeToolbar();p.robot=null;p.chassis=null;p.lift=null;p.Update();
+        Check(!p.quickConnect.interactable && !p.quickDisconnect.interactable,"missing device bindings disable both shortcuts");
+
         foreach(string value in new[]{"","localhost","1","1.2","192.168.999.1","http://127.0.0.1","1.2.3.4:99"})
         {
             bool rejected=false;try {ParseAddress(value);}catch(ArgumentException){rejected=true;}

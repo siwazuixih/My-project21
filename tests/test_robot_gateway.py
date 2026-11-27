@@ -70,7 +70,7 @@ class GatewayTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.environ['UNITY_ROBOT_PORT'] = '19129'
-        dll = ROOT / 'tests/RobotGatewayHarness/bin/Debug/net8.0/RobotGatewayHarness.dll'
+        dll = Path(os.environ.get('ROBOT_GATEWAY_TEST_DLL', str(ROOT / 'tests/RobotGatewayHarness/bin/Debug/net8.0/RobotGatewayHarness.dll')))
         cls.process = subprocess.Popen(['dotnet', str(dll)], stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for _ in range(20):
@@ -230,18 +230,23 @@ class GatewayTests(unittest.TestCase):
             sock.sendall(b'x' * 8193 + b'\n')
             self.assertEqual(sock.recv(1), b'')
 
-    @unittest.skipUnless(os.environ.get('RUN_FULL_CYCLE') == '1', '45秒完整时长测试需RUN_FULL_CYCLE=1')
+    @unittest.skipUnless(os.environ.get('RUN_FULL_CYCLE') == '1', '完整20mm周期需RUN_FULL_CYCLE=1')
     def test_full_duration_cycle_without_shortcuts(self):
         def forbidden():
             raise AssertionError('模拟不得调用真实电批')
         cycle = ContactCycle(forbidden, forbidden, forbidden)
         cycle.start(True)
-        deadline = time.monotonic() + 75
+        s = cycle.effective_settings
+        deadline = time.monotonic() + s['contactStageTimeoutSeconds'] + s['exitStageTimeoutSeconds'] + 120
         while cycle.snapshot()['cycle_active'] and time.monotonic() < deadline:
             time.sleep(0.1)
         status = cycle.snapshot()
         self.assertFalse(status['cycle_active'], status)
         self.assertEqual(status['cycle_result'], 'SIMULATED_OK', status)
+        report=json.loads(cycle.report()['cycle_report_json'])
+        self.assertEqual([s['plan']['stage'] for s in report['stages']],['insert','unload','exit'])
+        self.assertAlmostEqual(report['stages'][0]['moved_mm'],20,places=2)
+        self.assertAlmostEqual(report['stages'][2]['moved_mm'],20,places=2)
 
 
 if __name__ == '__main__':

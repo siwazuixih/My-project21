@@ -19,6 +19,8 @@ class MotionDiagnosticsTests(unittest.TestCase):
         cycle.session = Mock()
         cycle.session.snapshot.return_value = dict(contact_session_blocked=False)
         cycle.configure(dict(cycle.settings, configuration_id='measurement-test', originalContactTiming=True))
+        cycle._manual = Mock()  # Confirmation sequencing tested in test_v4_integration.
+        cycle.motion_started = True  # These tests replace _stage with a device stub.
         cycle.simulated = False
         return cycle
 

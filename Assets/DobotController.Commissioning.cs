@@ -52,7 +52,7 @@ public partial class DobotController
         ContactAcquisitionError = null;
         ContactWorkflowError = null;
         if (FieldWorkflowActive || ExternalControlActive) throw new InvalidOperationException("机械臂已有任务占用");
-        settings.Validate(true, false); // 这里只申请关节/设备流程；接触预算由所选接触入口检查。
+        settings.ValidateRobotMotion(false); // 只申请机器人；具体动作参数由实际任务检查。
         InspectFieldFeedback();
         settings.CheckJoints(CopyRobotState().joints);
         fieldSettings = settings.Copy();

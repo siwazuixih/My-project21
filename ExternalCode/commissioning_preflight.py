@@ -21,7 +21,8 @@ def check_runtime():
         except Exception as exc:
             record(name, False, exc)
     for name in ('servo_tcp_client_fault_control_v26_28Nm_abnormal_stop_only.py',
-                 'servo_contact_cycle.py', 'contact_session.py', 'unity_robot_client.py', 'cr10af_hybrid_x.py', 'cr10af_exit_optimized.py'):
+                 'servo_contact_cycle.py', 'contact_session.py', 'unity_robot_client.py', 'cr10af_hybrid_x.py', 'cr10af_exit_optimized.py',
+                 'compliant_controller.py', 'compliance_profile.py', 'contact_plan.py', 'assembly_workflow.py'):
         path = root / name
         try:
             compile(path.read_text(encoding='utf-8-sig'), str(path), 'exec')
@@ -29,6 +30,12 @@ def check_runtime():
         except Exception as exc:
             record(name, False, exc)
     font = root.parent / 'Assets' / '微软雅黑.ttf'
+    try:
+        with (root / 'compliance_config.json').open(encoding='utf-8') as stream:
+            profile = json.load(stream)
+        record('compliance_config.json', isinstance(profile, dict), 'JSON object; action thresholds checked only when selected')
+    except Exception as exc:
+        record('compliance_config.json', False, exc)
     record('curve_font', font.is_file(), font)
     # Matplotlib实际需要可写缓存；临时目录测试不向设备发任何命令。
     try:

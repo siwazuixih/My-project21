@@ -18,10 +18,10 @@ namespace UnityEngine
             foreach(var p in doc.RootElement.EnumerateObject())
             {
                 var field = target.GetType().GetField(p.Name);
-                if(field != null) field.SetValue(target, JsonSerializer.Deserialize(p.Value.GetRawText(),field.FieldType,new JsonSerializerOptions { IncludeFields=true }));
+                if(field != null) field.SetValue(target, JsonSerializer.Deserialize(p.Value.GetRawText(),field.FieldType,new JsonSerializerOptions { IncludeFields=true, IgnoreReadOnlyProperties=true }));
             }
         }
-        static JsonSerializerOptions options = new() { IncludeFields = true };
+        static JsonSerializerOptions options = new() { IncludeFields = true, IgnoreReadOnlyProperties = true };
         public static string ToJson(object value) => JsonSerializer.Serialize(value, options);
         public static T FromJson<T>(string value) => JsonSerializer.Deserialize<T>(value, options);
     }
@@ -75,12 +75,12 @@ class Program
         count += ArmSamplingTests.Run();
         var s = Settings(); s.Validate(true); Check(true, "valid settings");
         var migrated = FieldCommissioningSettings.Parse("{\"lateralLimitN\":20}");
-        Check(migrated.exitStageTimeoutSeconds==90 && migrated.contactLateralTrigger==18 && !migrated.positiveXInsertionConfirmed,"old JSON gets explicit new defaults but no opposite-direction permission");
+        Check(migrated.exitStageTimeoutSeconds==0 && migrated.contactLateralTrigger==18 && !migrated.positiveXInsertionConfirmed,"old JSON gets explicit new defaults but no opposite-direction permission");
         Reject(()=>migrated.RequireContactDirection(),"new direction requires affirmative confirmation");
         migrated.positiveXInsertionConfirmed=true; migrated.RequireContactDirection(); Check(true,"explicit new direction accepted");
-        Check(s.ContactCycleBudget==90+90+60+5+5+35,"V2 outer contact budget includes independent insert/exit and stop margins");
+        Check(s.ContactCycleBudget==150+111+60+5+5+60+35,"V2 outer contact budget includes independent insert/exit and stop margins");
         Check(s.EffectiveInsertionSpeed==.4 && s.EffectiveExitSpeed==.6,"V2 speeds capped independently");
-        Check(s.ContactEffectiveSummary.Contains("0.30mm") && s.ContactEffectiveSummary.Contains("8轮"),"V2 effective search/offset limits visible");
+        Check(s.ContactEffectiveSummary.Contains("0.30mm") && s.ContactEffectiveSummary.Contains("12轮"),"V2 effective search/offset limits visible");
         var oldBudget=s.Copy(); oldBudget.contactStageTimeoutSeconds=30;
         Reject(()=>oldBudget.Validate(false),"old insertion budget refused at effective V2 speed");
         oldBudget.Validate(false, false); oldBudget.Validate(true, false);
@@ -93,7 +93,7 @@ class Program
         Check(true,"insert-only ignores unused exit budget");
         Reject(()=>oldExit.ValidateContactBudget(false, true),"withdraw-only retains minimum exit runtime");
         var repair=oldBudget.Copy(); repair.SupplementContactBudgets(); repair.Validate(true);
-        Check(repair.contactStageTimeoutSeconds==90 && repair.exitStageTimeoutSeconds==90,"explicit repair fills legacy 30s to V2 budget");
+        Check(repair.contactStageTimeoutSeconds==150 && repair.exitStageTimeoutSeconds==111,"explicit repair fills legacy 30s to V2 budget");
         Check(repair.insertionMm==oldBudget.insertionMm && repair.withdrawalMm==oldBudget.withdrawalMm &&
             repair.contactSpeedMmS==oldBudget.contactSpeedMmS && repair.forceLimitN==oldBudget.forceLimitN &&
             repair.momentLimitNm==oldBudget.momentLimitNm && repair.lateralLimitN==oldBudget.lateralLimitN &&
@@ -102,16 +102,33 @@ class Program
         Check(repair.contactStageTimeoutSeconds==400,"repair never shortens an existing longer budget");
         var oversized=s.Copy(); oversized.insertionMm=100; oversized.contactSpeedMmS=.1f;
         Reject(()=>oversized.SupplementContactBudgets(),"repair over 600s requires explicit field distance review");
-        Check(oversized.contactStageTimeoutSeconds==90 && oversized.exitStageTimeoutSeconds==90,"failed repair is atomic in settings");
+        Check(oversized.contactStageTimeoutSeconds==0 && oversized.exitStageTimeoutSeconds==0,"failed repair is atomic in settings");
         var invalidProfile=s.Copy(); invalidProfile.contactLateralTrigger=21;
         Reject(()=>invalidProfile.Validate(false),"search trigger cannot exceed preserved hard lateral ceiling");
         invalidProfile=s.Copy(); invalidProfile.exitStageTimeoutSeconds=30;
         Reject(()=>invalidProfile.Validate(false),"legacy 30-second exit budget refused");
         Reject(() => new FieldCommissioningSettings().Validate(true), "default real limits locked");
         var bad = s.Copy(); bad.visionJ1Deg = float.NaN; Reject(() => bad.Validate(true), "NaN rejected");
-        bad = s.Copy(); bad.contactSpeedMmS=.1f; Reject(() => bad.Validate(true), "oversized contact duration rejected");
+        bad = s.Copy(); bad.contactSpeedMmS=.1f; bad.contactStageTimeoutSeconds=90; Reject(() => bad.Validate(true), "oversized contact duration rejected");
         bad = s.Copy(); bad.forceLimitN=31; Reject(() => bad.Validate(true), "hard force ceiling");
         Reject(() => s.CheckJoints(new double[] {100,0,0,0,0,0}), "joint target range");
+        var scoped=s.Copy(); scoped.pythonExecutable="/not-installed"; scoped.toolIp="";
+        scoped.chassisIp=""; scoped.liftIp=""; scoped.exitStageTimeoutSeconds=-1; scoped.withdrawalMm=-1;
+        scoped.ValidateRobotMotion(); scoped.ValidateContactParameters(); scoped.ValidateContactBudget(true,false);
+        Check(true,"valid insertion ignores Python setup, unused device addresses and exit budget during parameter checks");
+        Reject(()=>scoped.ValidatePython(),"Python availability checked when service is actually needed");
+        Reject(()=>scoped.ValidateContactBudget(false,true),"selected invalid exit rejected");
+        var contactOnly=s.Copy(); contactOnly.jointTimeoutSeconds=0; contactOnly.robotSpeedPercent=999;
+        contactOnly.ValidateRobotMotion(false); Check(true,"contact acquisition ignores unused joint-trajectory timing/speed");
+        Reject(()=>contactOnly.ValidateRobotMotion(),"joint action still validates its timing/speed");
+        var resolved=s.ResolveContactBudgets(true,true);
+        Check(resolved.contactStageTimeoutSeconds==150 && resolved.exitStageTimeoutSeconds==111 && s.contactStageTimeoutSeconds==0,
+            "automatic stage budgets match Python and do not mutate saved input");
+        var shortExit=s.Copy(); shortExit.withdrawalMm=.1f; shortExit.exitStageTimeoutSeconds=5;
+        shortExit.ValidateContactBudget(false,true); Check(true,"short explicit exit does not require arbitrary 90 seconds");
+        var independent=s.Copy(); independent.visionJ1Deg=float.NaN; independent.ValidateRobotMotion();
+        Check(true,"unused vision offset does not block contact robot acquisition");
+        Reject(()=>independent.ValidateVision(),"selected invalid vision offset rejected");
         var c = new ConnectCommander(); c.taskPlaylist.Add(Coarse());
         var plan = c.SnapshotFieldPlan(s, false);
         Check(plan[0].Count==2 && plan[0][1].stage==TrajectoryStage.ReturnArm && plan[0][1].armPoints.Count==3, "missing return reverses known coarse path");

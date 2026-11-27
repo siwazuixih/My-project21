@@ -7,6 +7,7 @@ public class RuntimeConsole : MonoBehaviour
     private const string ToggleButtonName = "RuntimeConsoleToggleButton";
     private const string ColliderToggleButtonName = "ColliderVisualizationToggleButton";
     private const string RobotFeedbackFilterName = "RuntimeConsoleRobotFeedbackFilter";
+    private const float ToolbarButtonGap = 12f;
 
     [Header("把刚刚建的 ConsoleLogText 拖到这里")]
     public TextMeshProUGUI logTextDisplay;
@@ -223,7 +224,7 @@ public class RuntimeConsole : MonoBehaviour
         if (panel == null || robotFeedbackFilterRect == null) return;
         // Sibling above the panel: avoid the log Mask clipping the checkbox.
         robotFeedbackFilterRect.position = panel.TransformPoint(
-            new Vector3(panel.rect.xMin + 8f, panel.rect.yMax + 4f, 0f));
+            new Vector3(panel.rect.xMax - robotFeedbackFilterRect.rect.width - 8f, panel.rect.yMax + 4f, 0f));
         robotFeedbackFilterRect.localRotation = panel.localRotation;
         robotFeedbackFilterRect.localScale = panel.localScale;
     }
@@ -308,9 +309,49 @@ public class RuntimeConsole : MonoBehaviour
 
         if (toggleButton != null)
         {
+            ReserveJointActionSpace(toggleButton.GetComponent<RectTransform>());
             toggleButton.onClick.RemoveListener(ToggleCollapsed);
             toggleButton.onClick.AddListener(ToggleCollapsed);
             toggleButton.transform.SetAsLastSibling();
+        }
+    }
+
+    private static void ReserveJointActionSpace(RectTransform logButtonRect)
+    {
+        if (logButtonRect == null || logButtonRect.parent == null) return;
+        JointReplace joints = logButtonRect.root.GetComponentInChildren<JointReplace>(true);
+        if (joints == null) return;
+
+        // 三种记录按钮互斥显示，隐藏状态也要预留，避免布置接头后再次重叠。
+        Button[] actions = { joints.ReplaceButton, joints.NoReplacesButton,
+            joints.ShowReplacesButton, joints.HideReplacesButton };
+        Transform parent = logButtonRect.parent;
+        var corners = new Vector3[4];
+        float actionsRight = float.NegativeInfinity;
+        foreach (Button action in actions)
+        {
+            if (action == null) continue;
+            ((RectTransform)action.transform).GetWorldCorners(corners);
+            foreach (Vector3 corner in corners)
+                actionsRight = Mathf.Max(actionsRight, parent.InverseTransformPoint(corner).x);
+        }
+        if (float.IsNegativeInfinity(actionsRight)) return;
+
+        logButtonRect.GetWorldCorners(corners);
+        float logLeft = parent.InverseTransformPoint(corners[0]).x;
+        float logWidth = parent.InverseTransformPoint(corners[3]).x - logLeft;
+        float shift = actionsRight + logWidth + 2f * ToolbarButtonGap - logLeft;
+        if (shift <= 0f) return;
+
+        Vector2 origin = logButtonRect.anchoredPosition;
+        // 视频/服务按钮可能先创建，整段平移以保留相对间距；靠右的运行按钮不参与。
+        foreach (Transform child in parent)
+        {
+            var rect = child as RectTransform;
+            if (rect == null || rect.GetComponent<Button>() == null) continue;
+            if (rect.anchorMin == logButtonRect.anchorMin && rect.anchorMax == logButtonRect.anchorMax &&
+                Mathf.Abs(rect.anchoredPosition.y - origin.y) < 0.1f && rect.anchoredPosition.x >= origin.x)
+                rect.anchoredPosition += new Vector2(shift, 0f);
         }
     }
 
@@ -343,17 +384,7 @@ public class RuntimeConsole : MonoBehaviour
                 typeof(Button));
             buttonObject.layer = toggleButton.gameObject.layer;
 
-            RectTransform buttonRect = buttonObject.GetComponent<RectTransform>();
-            buttonRect.SetParent(logButtonRect.parent, false);
-            buttonRect.anchorMin = logButtonRect.anchorMin;
-            buttonRect.anchorMax = logButtonRect.anchorMax;
-            buttonRect.pivot = logButtonRect.pivot;
-            // 日志右侧已有视频、程序和设备控制按钮，碰撞显示按钮放在日志左侧。
-            buttonRect.anchoredPosition =
-                logButtonRect.anchoredPosition + new Vector2(-120f, 0f);
-            buttonRect.sizeDelta = logButtonRect.sizeDelta;
-            buttonRect.localRotation = logButtonRect.localRotation;
-            buttonRect.localScale = logButtonRect.localScale;
+            buttonObject.transform.SetParent(logButtonRect.parent, false);
 
             colliderToggleButtonImage = buttonObject.GetComponent<Image>();
             colliderToggleButtonImage.color =
@@ -383,6 +414,16 @@ public class RuntimeConsole : MonoBehaviour
                 text.font = toggleButtonText.font;
             }
         }
+
+        RectTransform buttonRect = buttonObject.GetComponent<RectTransform>();
+        buttonRect.anchorMin = logButtonRect.anchorMin;
+        buttonRect.anchorMax = logButtonRect.anchorMax;
+        buttonRect.pivot = logButtonRect.pivot;
+        buttonRect.sizeDelta = logButtonRect.sizeDelta;
+        buttonRect.localRotation = logButtonRect.localRotation;
+        buttonRect.localScale = logButtonRect.localScale;
+        buttonRect.anchoredPosition = logButtonRect.anchoredPosition +
+            new Vector2(-logButtonRect.rect.width - ToolbarButtonGap, 0f);
 
         colliderToggleButton = buttonObject.GetComponent<Button>();
         colliderToggleButtonImage = buttonObject.GetComponent<Image>();

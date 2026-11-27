@@ -38,6 +38,15 @@ public class TaskList : MonoBehaviour
     /// <summary>当前筛选条件（null=全部，SIMULATION=仿真，REALTIME=真实运行）</summary>
     private RunType? _filterMode;
 
+    private Text breadcrumbText, paginationText, emptyStateText;
+
+    public void ConfigureView(Text breadcrumb, Text pagination, Text emptyState)
+    {
+        breadcrumbText = breadcrumb;
+        paginationText = pagination;
+        emptyStateText = emptyState;
+    }
+
     // Start is called before the first frame update
     void Start()
     {
@@ -105,8 +114,16 @@ public class TaskList : MonoBehaviour
         page = Mathf.Clamp(page, 0, Mathf.Max(0, (records.Count - 1) / PageSize));
         if (PreviousPageBtn != null) PreviousPageBtn.interactable = page > 0;
         if (NextPageBtn != null) NextPageBtn.interactable = (page + 1) * PageSize < records.Count;
-        if (StatusText != null) StatusText.text = string.IsNullOrEmpty(RunRecorder.LastError)
-            ? $"{_project.Name}：{records.Count} 条记录，第{page + 1}页（每页50条）。详情不会重放设备运动。"
+        bool storageOk = string.IsNullOrEmpty(RunRecorder.LastError);
+        if (breadcrumbText != null) breadcrumbText.text = $"项目管理  /  项目列表  /  {_project.Name}  /  运行记录";
+        if (paginationText != null) paginationText.text = $"{page + 1} / {Mathf.Max(1, (records.Count + PageSize - 1) / PageSize)}";
+        if (emptyStateText != null)
+        {
+            emptyStateText.gameObject.SetActive(records.Count == 0);
+            emptyStateText.text = storageOk ? "暂无运行记录\n\n当前筛选下没有记录，可切换类型或刷新" : "记录暂时无法读取\n\n请查看页面底部的错误信息";
+        }
+        if (StatusText != null) StatusText.text = storageOk
+            ? $"共 {records.Count} 条记录 · 每页 {PageSize} 条"
             : "历史存储异常：" + RunRecorder.LastError;
         for (int i = page * PageSize; i < Mathf.Min(records.Count, (page + 1) * PageSize); i++)
         {
@@ -144,11 +161,11 @@ public class TaskList : MonoBehaviour
         }
 
         GameObject item = Instantiate(ItemPrefab, TableContent);
-        RunHistoryPanel.LayoutRecordRow(item);
         RunRecordItem recordItem = item.GetComponent<RunRecordItem>();
         if (recordItem != null)
         {
             recordItem.Record = record;
+            RunHistoryPanel.LayoutRecordRow(item);
             // 记录列表面板作为打开执行明细后的返回目标
             recordItem.SetDetailReturn(gameObject);
             // 执行明细面板由 TaskList 运行时绑定

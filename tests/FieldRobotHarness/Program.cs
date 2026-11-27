@@ -29,10 +29,10 @@ namespace UnityEngine
             foreach(var p in doc.RootElement.EnumerateObject())
             {
                 var field = target.GetType().GetField(p.Name);
-                if(field != null) field.SetValue(target, JsonSerializer.Deserialize(p.Value.GetRawText(),field.FieldType,new JsonSerializerOptions { IncludeFields=true }));
+                if(field != null) field.SetValue(target, JsonSerializer.Deserialize(p.Value.GetRawText(),field.FieldType,new JsonSerializerOptions { IncludeFields=true, IgnoreReadOnlyProperties=true }));
             }
         }
-        static readonly JsonSerializerOptions options = new() { IncludeFields = true };
+        static readonly JsonSerializerOptions options = new() { IncludeFields = true, IgnoreReadOnlyProperties = true };
         public static string ToJson(object value) => JsonSerializer.Serialize(value, options);
         public static T FromJson<T>(string value) => JsonSerializer.Deserialize<T>(value, options);
     }

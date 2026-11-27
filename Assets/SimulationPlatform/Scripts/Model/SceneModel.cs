@@ -18,6 +18,10 @@ public class SceneModel
     [XmlAttribute("Comment")]
     public string Comment { get; set; }
 
+    // 保存时间；旧 XML 未含此字段时保留为空。
+    [XmlElement("Time")]
+    public string Time { get; set; }
+
     [XmlElement("Glb")]
     public GlbModel Glb { get; set; }
 }

@@ -28,8 +28,8 @@ class UnityRobotClient:
         try:
             acquired = self.request('acquire', simulate=self.simulate)
             self.token = acquired['token']
-            if acquired.get('contact_profile') != 'contact-compliant-v2-20261029':
-                raise RuntimeError('Unity gateway version differs from contact-compliant-v2-20261029; deploy complete build')
+            if acquired.get('contact_profile') != 'contact-recovery-v4-20261105':
+                raise RuntimeError('Unity gateway lacks V4 contact recovery contract; deploy complete build')
             return self
         except Exception:
             self.close()

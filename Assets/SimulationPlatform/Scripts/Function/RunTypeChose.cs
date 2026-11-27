@@ -82,5 +82,7 @@ public class RunTypeChose : MonoBehaviour
             color.a = active ? 1f : 0f;
             image.color = color;
         }
+        Text label = button.GetComponentInChildren<Text>();
+        if (label != null) label.color = active ? Color.white : new Color32(125, 211, 252, 255);
     }
 }

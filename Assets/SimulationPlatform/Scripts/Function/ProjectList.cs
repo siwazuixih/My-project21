@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -11,39 +10,144 @@ public class ProjectList : MonoBehaviour
     public GameObject ProjectItemPrefab;
     public Button RefreshBtn;
     
+    /// <summary>新建项目按钮（打开编辑页）</summary>
+    public Button AddButton;
+    /// <summary>项目编辑页</summary>
+    public ProjectEdit projectEdit;
+
+    /// <summary>按项目名称搜索的输入框</summary>
+    public InputField SearchInputField;
+    /// <summary>搜索按钮（点击放大镜图标触发查询）</summary>
+    public Button SearchBtn;
+    public Button PrevButton;
+    public Button NextButton;
+    public Text TotalCountText;
+    public Text CurrentPageText;
+
+
+    private const int PageSize = 10;
+
+    private int _currentPage = 1;
+    private int _totalCount;
+
     // Start is called before the first frame update
-    void Start()
+    void Awake()
     {
+        if (projectEdit == null) projectEdit = FindObjectOfType<ProjectEdit>(true);
         if (RefreshBtn != null)
         {
-            RefreshBtn.onClick.AddListener(RefreshProjectList);
+            RefreshBtn.onClick.AddListener(OnSearchClick);
         }
-        
-        // 初始化时刷新列表
-        RefreshProjectList();
-    }
-    
-    /// <summary>
-    /// 刷新项目列表
-    /// </summary>
-    public void RefreshProjectList()
-    {
-        // 清空现有列表
-        ClearProjectList();
-        
-        // 从ProjectManager获取Projects
-        if (ProjectManager.XmlProject != null)
+        if (SearchBtn != null)
         {
-            for (int i = 0; i < ProjectManager.XmlProject.Projects.Count; i++)
-            {
-                Project project = ProjectManager.XmlProject.Projects[i];
-                AddProjectItem(project, i + 1);
-            }
+            SearchBtn.onClick.AddListener(OnSearchClick);
+        }
+        if (SearchInputField != null)
+        {
+            // 输入框回车时执行查询
+            SearchInputField.onEndEdit.AddListener(OnSearchInputEndEdit);
+        }
+        if (PrevButton != null)
+        {
+            PrevButton.onClick.AddListener(OnPrevClick);
+        }
+        if (NextButton != null)
+        {
+            NextButton.onClick.AddListener(OnNextClick);
+        }
+        if (AddButton != null)
+        {
+            AddButton.onClick.AddListener(OnAddClick);
+        }
+    }
+
+    /// <summary>
+    /// 新建项目：切换到编辑页
+    /// </summary>
+    private void OnAddClick()
+    {
+        if (projectEdit != null)
+        {
+            projectEdit.ShowEditPage(null);
         }
         else
         {
-            Debug.LogError("XmlProject为空，请确保ProjectManager已加载");
+            Debug.LogError("ProjectList 未绑定 ProjectEdit，请检查");
         }
+    }
+
+    private void OnEnable()
+    {
+        _currentPage = 1;
+        RefreshProjectList();
+    }
+
+    // Start is called before the first frame update
+    void Start()
+    {
+        // 面板首次显示时配置可能还没加载完，这里再刷新一次
+        RefreshProjectList();
+    }
+    
+    private void OnSearchInputEndEdit(string value)
+    {
+        OnSearchClick();
+    }
+
+    /// <summary>
+    /// 刷新项目列表（按搜索条件过滤并按页展示）
+    /// </summary>
+    public void RefreshProjectList()
+    {
+        ClearProjectList();
+        
+        List<Project> projects = GetFilteredProjects();
+        _totalCount = projects.Count;
+
+        int totalPages = GetTotalPages();
+        if (_currentPage > totalPages)
+        {
+            _currentPage = totalPages;
+        }
+
+        int start = (_currentPage - 1) * PageSize;
+        for (int i = start; i < projects.Count && i < start + PageSize; i++)
+        {
+            AddProjectItem(projects[i], i + 1);
+        }
+
+        UpdatePaginationUI();
+    }
+
+    /// <summary>
+    /// 按名称关键字过滤项目
+    /// </summary>
+    private List<Project> GetFilteredProjects()
+    {
+        List<Project> result = new List<Project>();
+        if (ProjectManager.XmlProject == null)
+        {
+            Debug.LogWarning("XmlProject为空，请确保ProjectManager已加载");
+            return result;
+        }
+
+        string keyword = SearchInputField != null ? SearchInputField.text.Trim() : "";
+        foreach (Project project in ProjectManager.XmlProject.Projects)
+        {
+            if (project == null)
+            {
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(keyword) ||
+                (!string.IsNullOrEmpty(project.Name) &&
+                 project.Name.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                result.Add(project);
+            }
+        }
+
+        return result;
     }
     
     /// <summary>
@@ -64,7 +168,7 @@ public class ProjectList : MonoBehaviour
     /// 添加项目项到表格
     /// </summary>
     /// <param name="project">项目模型</param>
-    /// <param name="index"></param>
+    /// <param name="index">序号（从1开始，用于提示日志）</param>
     private void AddProjectItem(Project project, int index)
     {
         if (ProjectItemPrefab == null || ProjectTableContent == null)
@@ -73,40 +177,87 @@ public class ProjectList : MonoBehaviour
             return;
         }
         
-        // 实例化项目项
         GameObject projectItem = Instantiate(ProjectItemPrefab, ProjectTableContent);
         
-        // 设置项目项的文本内容
-        Text[] texts = projectItem.GetComponentsInChildren<Text>();
-        if (texts.Length >= 3)
+        ProjectItem item = projectItem.GetComponent<ProjectItem>();
+        if (item == null)
         {
-            texts[0].text = index + "";
-            texts[1].text = project.Name ?? "";
-            /*texts[2].text = project.Model ?? "";*/
-            texts[2].text = project.Comment ?? "";
+            item = projectItem.AddComponent<ProjectItem>();
+        }
+        item.SetValue(project);
+
+        if (item.SetupBtn != null)
+        {
+            item.SetupBtn.onClick.AddListener(() => OnProjectItemClick(project));
+        }
+        if (item.SimulateBtn != null)
+        {
+            item.SimulateBtn.onClick.AddListener(() => OnSimulateProjectClick(project));
+        }
+        if (item.RecordBtn != null)
+        {
+            item.RecordBtn.onClick.AddListener(() => OnRecordProjectClick(project));
+        }
+        if (item.DeleteBtn != null)
+        {
+            item.DeleteBtn.onClick.AddListener(() => DeleteProject(project));
+        }
+    }
+
+    private void OnSearchClick()
+    {
+        _currentPage = 1;
+        RefreshProjectList();
+    }
+
+    private int GetTotalPages()
+    {
+        if (_totalCount <= 0)
+        {
+            return 1;
+        }
+        return Mathf.CeilToInt((float)_totalCount / PageSize);
+    }
+
+    private void UpdatePaginationUI()
+    {
+        if (TotalCountText != null)
+        {
+            TotalCountText.text = $"{_totalCount}";
         }
         
-        // 添加点击事件
-        Button[] buttons = projectItem.GetComponentsInChildren<Button>();
-        if (buttons.Length > 0)
+        int totalPages = GetTotalPages();
+        if (CurrentPageText != null)
         {
-            // 第一个按钮：编辑项目
-            buttons[0].onClick.AddListener(() => OnProjectItemClick(project));
+            CurrentPageText.text = $"{_currentPage}/{totalPages}";
         }
-        if (buttons.Length > 1)
+
+        if (PrevButton != null)
         {
-            // 第二个按钮：项目仿真
-            buttons[1].onClick.AddListener(() => OnSimulateProjectClick(project));
+            PrevButton.interactable = _currentPage > 1;
         }
-        if (buttons.Length > 2)
+
+        if (NextButton != null)
         {
-            // 第三个按钮：项目记录
-            buttons[2].onClick.AddListener(() => OnRecordProjectClick(project));
+            NextButton.interactable = _currentPage < totalPages;
         }
-        if (buttons.Length > 3)
+    }
+
+    private void OnPrevClick()
+    {
+        if (_currentPage > 1)
         {
-            // 第四个按钮：删除项目
-            buttons[3].onClick.AddListener(() => OnDeleteProjectClick(project));
+            _currentPage--;
+            RefreshProjectList();
+        }
+    }
+
+    private void OnNextClick()
+    {
+        if (_currentPage < GetTotalPages())
+        {
+            _currentPage++;
+            RefreshProjectList();
         }
     }
     
@@ -118,27 +269,20 @@ public class ProjectList : MonoBehaviour
     {
         Debug.Log($"点击了项目: {project.Name} (ID: {project.Id})");
         
-        // 查找ProjectEdit
-        ProjectEdit projectEdit = FindObjectOfType<ProjectEdit>(true);
         if (projectEdit != null)
         {
-            // 将project赋值给ProjectEdit
-            projectEdit.Project = project;
-            // 显示ProjectEdit
-            projectEdit.gameObject.SetActive(true);
-            Debug.Log("ProjectEdit已显示并赋值");
+            projectEdit.ShowEditPage(project);
         }
         else
         {
-            Debug.LogError("未找到ProjectEdit，请确保场景中存在该组件");
-            // 可以在这里添加创建ProjectEdit的逻辑（如果需要）
+            Debug.LogError("ProjectList 未绑定 ProjectEdit，请检查");
         }
     }
 
     /// <summary>
     /// 项目仿真点击事件
     /// </summary>
-    /// <param name="project">要删除的项目模型</param>
+    /// <param name="project">要仿真的项目模型</param>
     private void OnSimulateProjectClick(Project project)
     {
         Debug.Log($"点击了项目仿真: {project.Name} (ID: {project.Id})");
@@ -150,7 +294,6 @@ public class ProjectList : MonoBehaviour
         OperationLogTool.RecordLog(OperationType.项目管理, $"进入项目仿真 - 名称：{project.Name}");
 
         SceneManager.LoadScene("RunScene");
-
     }
 
     /// <summary>
@@ -169,6 +312,11 @@ public class ProjectList : MonoBehaviour
     /// </summary>
     /// <param name="project">要删除的项目模型</param>
     private void OnDeleteProjectClick(Project project)
+    {
+        DeleteProject(project);
+    }
+
+    public void DeleteProject(Project project)
     {
         Debug.Log($"点击了删除项目: {project.Name} (ID: {project.Id})");
         

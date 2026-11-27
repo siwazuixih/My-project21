@@ -44,7 +44,7 @@ public static class SemiAutomaticValidation
                 Set(servo, "stopButton", stop.GetComponent<Button>());
                 var update = typeof(ServoTighteningController).GetMethod("UpdateButtonState", BindingFlags.NonPublic | BindingFlags.Instance);
                 update.Invoke(servo, null);
-                Require(toggle.GetComponent<Button>().interactable && text.GetComponent<TextMeshProUGUI>().text == "确认并拧紧", "waiting continuation label/enabled");
+                Require(toggle.GetComponent<Button>().interactable && text.GetComponent<TextMeshProUGUI>().text == "确认准备", "waiting continuation label/enabled");
                 Require(!forward.GetComponent<Button>().interactable && !reverse.GetComponent<Button>().interactable, "manual rotations locked");
                 Require(stop.GetComponent<Button>().interactable, "stop available even before service readiness");
                 gate.TryContinue(gate.Generation, 1, new double[6], .2);
@@ -52,7 +52,7 @@ public static class SemiAutomaticValidation
                 Require(!toggle.GetComponent<Button>().interactable, "duplicate continuation disabled");
                 Set(panel, "<Busy>k__BackingField", false); servo.FieldWorkflowOwned = false;
                 update.Invoke(servo, null);
-                Require(toggle.GetComponent<Button>().interactable && text.GetComponent<TextMeshProUGUI>().text == "启动程序", "idle lifecycle restored");
+                Require(toggle.GetComponent<Button>().interactable && text.GetComponent<TextMeshProUGUI>().text == "启动拧紧服务", "idle lifecycle restored");
                 Set(panel, "<Busy>k__BackingField", true); Set(panel, "semiAutomatic", false); servo.FieldWorkflowOwned = true;
                 chassisGate = (ManualTargetGate)typeof(FieldCommissioningPanel).GetField("legacyChassisGate", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(panel);
                 var chassisWait = chassisGate.WaitAsync(1, new double[6], cancellation.Token);

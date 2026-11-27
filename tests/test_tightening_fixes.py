@@ -95,6 +95,17 @@ class OptionalTargetTests(unittest.TestCase):
 
 
 class StopCombinationTests(unittest.TestCase):
+    def test_tool_deadline_is_applied_only_to_selected_validated_cycle(self):
+        env, _, _ = tool_fixture()
+        env['TIGHTEN_MAX_RUNTIME_S'] = 60
+        env['prepare_cycle_tool']({'tightenTimeoutSeconds': 80})
+        self.assertEqual(env['TIGHTEN_MAX_RUNTIME_S'], 80)
+    def test_unused_tool_timeout_in_configuration_does_not_change_live_deadline(self):
+        env, _, _ = tool_fixture({'run_unity_command'})
+        env.update(json=json,TIGHTEN_MAX_RUNTIME_S=60,unity_status=lambda *a: {'ok':True},
+                   contact_cycle=SimpleNamespace(configure=Mock(),snapshot=Mock(return_value={})))
+        self.assertTrue(env['run_unity_command']('configure_contact:{"tightenTimeoutSeconds":-1}')['ok'])
+        self.assertEqual(env['TIGHTEN_MAX_RUNTIME_S'],60)
     def test_normal_preparation_then_start_uses_real_stop_and_launch(self):
         env, _, transport = tool_fixture()
         self.assertTrue(env['_do_start_forward']())
@@ -162,6 +173,12 @@ class StopCombinationTests(unittest.TestCase):
 
 
 class ToolDiagnosticsTests(unittest.TestCase):
+    def test_unknown_torque_unit_is_not_accepted_as_nm(self):
+        env,_=self.environment()
+        packet=bytearray(self.frame(env)); packet[6]=2
+        packet[-4:-2]=env['crc16_modbus'](packet[:-4]).to_bytes(2,'little')
+        self.assertIsNone(env['parse_feedback_frame'](bytes(packet)))
+        self.assertIn('Unsupported torque unit: 2',env['tool_io_snapshot']()['last_error'])
     def environment(self, extra=()):
         clock=Clock()
         env=functions({'record_tool_io','tool_io_snapshot','trace_tool_io',

@@ -42,7 +42,7 @@ class OfflineIsolationTests(unittest.TestCase):
     def test_simulated_service_allows_only_simulated_cycle(self):
         env = self.entry()
         self.assertTrue(env['run_unity_command']('auto_cycle_sim')['ok'])
-        env['contact_cycle'].start.assert_called_once_with(simulated=True)
+        env['contact_cycle'].start.assert_called_once_with(simulated=True, entry_prepared=False)
 
     def test_idle_simulated_stop_never_sends_tool_stop(self):
         env = self.entry()

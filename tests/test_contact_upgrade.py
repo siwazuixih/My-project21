@@ -147,11 +147,13 @@ class UpgradeTests(unittest.TestCase):
     def test_configuration_and_direction_are_explicit(self):
         cycle=ContactCycle(None,None,None)
         cycle.configure(dict(cycle.settings,configuration_id='upgrade'))
-        self.assertEqual(cycle.snapshot()['contact_api_version'],5)
+        self.assertEqual(cycle.snapshot()['contact_api_version'],6)
         with self.assertRaisesRegex(RuntimeError,'direction'):
             cycle.start(False)
-        for field,value in (('exitStageTimeoutSeconds',0),('contactLateralTrigger',25),('positiveXInsertionConfirmed','true')):
-            with self.assertRaises(ValueError): cycle.configure(dict(cycle.settings,configuration_id='bad',**{field:value}))
+        for field,value in (('exitStageTimeoutSeconds',-1),('contactLateralTrigger',0),('positiveXInsertionConfirmed','true')):
+            with self.assertRaises(ValueError):
+                cycle.configure(dict(cycle.settings,configuration_id='bad',**{field:value}))
+                cycle.validate_stage_budgets('full')
     def test_cycle_routes_correct_directions_and_reports_success_evidence(self):
         cycle=ContactCycle(None,None,None); cycle.settings.update(insertionMm=.2,withdrawalMm=.15)
         plant=Plant()
@@ -218,7 +220,7 @@ class UpgradeTests(unittest.TestCase):
         client=UnityRobotClient()
         client.request=Mock(side_effect=[dict(token='test-token'),dict(result='released')])
         with patch('unity_robot_client.socket.create_connection'):
-            with self.assertRaisesRegex(RuntimeError,'version differs'): client.open()
+            with self.assertRaisesRegex(RuntimeError,'V4 contact recovery contract'): client.open()
         self.assertEqual([c.args[0] for c in client.request.call_args_list],['acquire','release'])
         # At actual electric-tool IO, stop blocks late Forward/Reverse, not Stop.
         event=threading.Event(); event.set(); transport=Mock()
@@ -257,8 +259,8 @@ class UpgradeTests(unittest.TestCase):
                  patch('servo_contact_cycle.UnityRobotClient',return_value=Mock(open=Mock(return_value=client))), \
                  patch.object(cycle,'_stage') as stage:
                 cycle._run(False)
-            allowed=outcome in ('OK','NG_SLIP','JAM')
-            self.assertEqual([c.args[1] for c in stage.call_args_list],[1,-1] if allowed else [1],outcome)
+            allowed=outcome == 'OK'
+            self.assertEqual([c.args[1] for c in stage.call_args_list],[1,-1,-1] if allowed else [1],outcome)
             self.assertEqual(cycle.result,outcome if allowed else 'FAILED')
             self.assertEqual(cycle.phase,'DONE' if outcome=='OK' else 'FAILED')
             if not allowed: cycle.stop_tool.assert_called_once()

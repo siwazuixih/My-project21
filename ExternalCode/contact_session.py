@@ -97,6 +97,20 @@ class ContactSession:
             self.path.unlink()
             self.owner = None
 
+    def can_continue(self, identity=None):
+        """Only this still-running service may continue its successful insert/unload."""
+        record = self.read()
+        return bool(record and self.owner and record['session_id'] == self.owner and
+                    record.get('pid') == os.getpid() and record.get('status') == 'awaiting_exit' and
+                    (identity is None or record.get('identity') == identity))
+
+    def continue_exit(self, identity, configuration_id, workflow):
+        with self.lock:
+            if not self.can_continue(identity) or workflow not in ('withdraw', 'unload'):
+                raise RuntimeError('Only a confirmed exit/unload may continue this successful contact stage')
+            self.update(force=True, status='incomplete', phase='STARTING', workflow=workflow,
+                        configuration_id=configuration_id)
+
     def reset(self, identity):
         """Caller holds the cycle lock and has verified human + physical stops."""
         with self.lock:

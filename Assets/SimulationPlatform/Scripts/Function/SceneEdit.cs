@@ -8,12 +8,49 @@ using UnityEngine.UI;
 
 public class SceneEdit : ModelImport
 {
+    protected override bool IsManagementPreview => true;
+
     public Button SaveSceneBtn;
     public Button ColliderBtn;
     public InputField SceneNameInput;
     public InputField SceneModelInput;
     public InputField SceneCommentInput;
     public InputField ScenePathInput;
+
+    /// <summary>编辑页左上角返回箭头</summary>
+    public Button BackBtn;
+    /// <summary>底栏取消按钮</summary>
+    public Button CancelBtn;
+    /// <summary>恢复 45 度视角</summary>
+    public Button RefreshViewBtn;
+    /// <summary>缩放到居中填满查看</summary>
+    public Button FocusViewBtn;
+    /// <summary>页面标题（新建/编辑场景模型）</summary>
+    public Text TitleText;
+    /// <summary>面包屑末尾标题（新建/编辑场景模型）</summary>
+    public Text TitleCrumbText;
+    /// <summary>已选择模型文件名</summary>
+    public Text SelectedFileText;
+    /// <summary>未上传模型时的占位提示</summary>
+    public GameObject EmptyHint;
+
+    /// <summary>场景只允许导入 glb</summary>
+    protected override string ModelFileFilter =>
+        "glb模型(*.glb)\0*.glb\0所有文件(*.*)\0*.*\0\0";
+
+    /// <summary>场景模型仅支持 glb，不限文件大小</summary>
+    protected override bool ValidateImportFile(string filePath, out string error)
+    {
+        string extension = Path.GetExtension(filePath);
+        if (!string.Equals(extension, ".glb", StringComparison.OrdinalIgnoreCase))
+        {
+            error = "场景模型仅支持 glb 格式";
+            return false;
+        }
+
+        error = null;
+        return true;
+    }
 
     // 缓存的碰撞体模型数据
     private ColliderModel m_cachedColliderModel;
@@ -40,13 +77,209 @@ public class SceneEdit : ModelImport
             ColliderBtn.onClick.AddListener(OnColliderBtnClick);
         }
 
+        if (CancelBtn != null)
+        {
+            CancelBtn.onClick.AddListener(OnExitBtnClick);
+        }
+        if (RefreshViewBtn != null)
+        {
+            RefreshViewBtn.onClick.AddListener(ResetView45);
+        }
+        if (FocusViewBtn != null)
+        {
+            FocusViewBtn.onClick.AddListener(FocusModel);
+        }
+
         // 初始化输入框值
         InitializeInputFields();
+    }
+
+    /// <summary>
+    /// 打开场景编辑页（场景列表的“新建/编辑”入口）。
+    /// </summary>
+    public void ShowEditPage(SceneModel scene)
+    {
+        if (CancelBtn != null) UIUtil.AlignFooterActions(SaveSceneBtn, ColliderBtn, CancelBtn);
+        ResetEditPreview();
+        Scene = scene;
+        if (!gameObject.activeSelf) gameObject.SetActive(true);
+
+        if (BasePanel != null)
+        {
+            BasePanel.SetActive(true);
+        }
+        UpdateTitle();
+
+        ClearInputFields();
+        if (Scene != null)
+        {
+            if (SceneNameInput != null)
+            {
+                SceneNameInput.text = Scene.Name;
+            }
+            if (SceneCommentInput != null)
+            {
+                SceneCommentInput.text = Scene.Comment;
+            }
+        }
+
+        if (scene != null)
+        {
+            LoadModelFromScene();
+            LoadExistingColliders();
+        }
+        UpdateModelStateUI();
+    }
+
+    /// <summary>
+    /// 恢复 45 度俯视视角，模型整体可见。
+    /// </summary>
+    private void ResetView45()
+    {
+        if (currentModel == null || modelCamera == null)
+        {
+            return;
+        }
+
+        Bounds bounds = CalculateModelBounds(currentModel);
+        float distance = GetEditPreviewDistance(bounds, false);
+
+        Quaternion rotation = Quaternion.Euler(30f, -45f, 0f);
+        modelCamera.orthographic = false;
+        modelCamera.transform.rotation = rotation;
+        modelCamera.transform.position = bounds.center - rotation * Vector3.forward * distance;
+
+        SyncMouseCameraDistance();
+    }
+
+    /// <summary>
+    /// 保持当前朝向，缩放到模型居中且约占屏幕高度一半。
+    /// </summary>
+    private void FocusModel()
+    {
+        if (currentModel == null || modelCamera == null)
+        {
+            return;
+        }
+
+        Bounds bounds = CalculateModelBounds(currentModel);
+        float distance = GetEditPreviewDistance(bounds, true);
+
+        Vector3 forward = modelCamera.transform.rotation * Vector3.forward;
+        modelCamera.transform.position = bounds.center - forward * distance;
+
+        SyncMouseCameraDistance();
+    }
+
+    /// <summary>
+    /// 相机被刷新视角/聚焦移动后，同步鼠标交互脚本的缩放目标距离，
+    /// 否则它会在下一帧把相机拉回旧距离。
+    /// </summary>
+    private void SyncMouseCameraDistance()
+    {
+        if (ModelDisplayImage == null)
+        {
+            return;
+        }
+
+        ModelMouseInteraction interaction = ModelDisplayImage.GetComponent<ModelMouseInteraction>();
+        if (interaction != null)
+        {
+            interaction.SyncCameraDistance();
+        }
+    }
+
+    /// <summary>
+    /// 更新页面标题：新建时显示“新建场景模型”，打开已有场景时显示“编辑场景模型”。
+    /// </summary>
+    private void UpdateTitle()
+    {
+        string title = Scene == null ? "新建场景模型" : "编辑场景模型";
+
+        if (TitleText != null)
+        {
+            TitleText.text = title;
+        }
+        if (TitleCrumbText != null)
+        {
+            TitleCrumbText.text = title;
+        }
+    }
+
+    /// <summary>
+    /// 更新“已选择文件”与空状态提示。
+    /// </summary>
+    private void UpdateModelStateUI()
+    {
+        UpdateTitle();
+
+        string savedPath = Scene?.Glb != null ? Scene.Glb.FilePath : null;
+        bool hasModel =
+            !string.IsNullOrEmpty(modelFilePath) ||
+            !string.IsNullOrEmpty(savedPath);
+
+        if (EmptyHint != null)
+        {
+            EmptyHint.SetActive(!hasModel);
+        }
+
+        // 预览图与其他页面共用同一张 RenderTexture，没有模型时隐藏，
+        // 避免新建页面上残留上一次加载的模型画面。
+        if (ModelDisplayImage != null)
+        {
+            ModelDisplayImage.enabled = currentModel != null && !IsModelLoading;
+        }
+
+        if (SelectedFileText == null)
+        {
+            return;
+        }
+
+        string fileName = null;
+        if (!string.IsNullOrEmpty(modelFilePath) && !IsSameFile(modelFilePath, savedPath))
+        {
+            // 刚选择的本地文件，名字本身就是原始名
+            fileName = Path.GetFileName(modelFilePath);
+        }
+        else if (Scene?.Glb != null)
+        {
+            // 已保存的模型：优先原始文件名，老数据去掉时间戳
+            fileName = PathTool.GetDisplayModelFileName(Scene.Glb.FileName, Scene.Glb.FilePath);
+        }
+
+        SelectedFileText.text = string.IsNullOrEmpty(fileName) ? "" : "已选择：" + fileName;
+    }
+
+    private static bool IsSameFile(string a, string b)
+    {
+        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b))
+        {
+            return false;
+        }
+
+        try
+        {
+            string pa = PathTool.ResolvePhysicalPath(a);
+            string pb = PathTool.ResolvePhysicalPath(b);
+            return string.Equals(pa, pb, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
     }
     
     // 当GameObject激活时调用
     private void OnEnable()
     {
+        // 组件挂在隐藏的模型宿主上，页面激活不再触发 OnEnable；
+        // 这里只处理宿主自身被启用且已有场景的情况。
+        if (Scene == null)
+        {
+            UpdateModelStateUI();
+            return;
+        }
+
         // 显示对应文本
         InitializeInputFields();
 
@@ -57,9 +290,16 @@ public class SceneEdit : ModelImport
         LoadExistingColliders();
     }
 
+    protected override void OnPreviewReady()
+    {
+        UpdateModelStateUI();
+        ResetView45();
+    }
+
     protected override async Task OnModelLoaded(GameObject model)
     {
         await Task.Yield();
+        if (model == null || model != currentModel) return;
 
         // 用户在编辑页重新导入另一个GLB时，Scene仍暂时指向旧文件。此时不能把旧
         // sidecar碰撞网格挂到新模型上；等用户先保存新模型、再重新切割即可。
@@ -243,6 +483,8 @@ public class SceneEdit : ModelImport
         // 清空输入框内容
         ClearInputFields();
         
+        UpdateModelStateUI();
+
         // 退出后刷新场景列表
         RefreshSceneList();
     }
@@ -264,6 +506,9 @@ public class SceneEdit : ModelImport
         {
             ModelPathInput.text = "";
         }
+
+        // 清除当前加载的模型路径，避免退出后仍显示“已选择”
+        modelFilePath = null;
 
         // 清空缓存的碰撞体数据
         m_cachedColliderModel = null;
@@ -294,6 +539,14 @@ public class SceneEdit : ModelImport
 
     private void SaveSceneValues()
     {
+        string error;
+        if (!ManagementUiRules.ValidateModel(SceneNameInput?.text, modelFilePath ?? Scene?.Glb?.FilePath,
+            currentModel != null && !IsModelLoading, out error))
+        {
+            MessageManage.ShowMessage(error, 2);
+            return;
+        }
+
         bool isNewScene = Scene == null;
 
         // 快照旧值，用于生成编辑前后的字段对比日志
@@ -311,7 +564,7 @@ public class SceneEdit : ModelImport
         
         if (SceneNameInput != null)
         {
-            Scene.Name = SceneNameInput.text;
+            Scene.Name = SceneNameInput.text.Trim();
         }
         
         if (SceneCommentInput != null)
@@ -324,6 +577,9 @@ public class SceneEdit : ModelImport
         {
             Scene.Id = Guid.NewGuid().ToString();
         }
+
+        // 记录创建/最后保存时间，场景列表用于展示
+        Scene.Time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
 
         // 只有在以下情况下才复制模型文件：
         // 1. 是新建场景，且有新导入的模型文件
@@ -374,6 +630,9 @@ public class SceneEdit : ModelImport
                 // 设置GlbModel的FilePath为相对路径
                 Scene.Glb.FilePath = relativePath;
 
+                // 记录导入时的原始文件名（不含复制时追加的时间戳）
+                Scene.Glb.FileName = Path.GetFileName(physicalModelPath);
+
                 // 后续碰撞网格必须保存在已复制的场景模型旁边。同步当前模型路径，
                 // 也能避免下一次保存时把同一个模型再次判定为“重新导入”。
                 modelFilePath = targetPath;
@@ -397,6 +656,9 @@ public class SceneEdit : ModelImport
         ModelManager.Save();
         MessageManage.ShowMessage("保存成功", 1);
         Debug.Log(isNewScene ? "新Scene已保存" : "Scene已更新并保存");
+
+        // 保存后留在编辑页，标题随 Scene 切换为“编辑场景模型”，便于继续网格切割
+        UpdateModelStateUI();
 
         if (isNewScene)
         {

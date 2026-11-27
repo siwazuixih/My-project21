@@ -98,6 +98,7 @@ public class Menu : MonoBehaviour
     
     private void ShowProjectPanel()
     {
+        if (!ManagementUiRules.CanChangePage()) return;
         // 显示ProjectManage面板，隐藏其他面板
         if (ProjectManagePanel != null) {ProjectManagePanel.SetActive(true);ProjectMenu.GetComponent<PrivilegeControl>()?.SetChose(true);}
         if (ModelManagePanel != null) {ModelManagePanel.SetActive(false);ModelMenu.GetComponent<PrivilegeControl>()?.SetChose(false);}
@@ -106,6 +107,7 @@ public class Menu : MonoBehaviour
     
     private void ShowModelPanel()
     {
+        if (!ManagementUiRules.CanChangePage()) return;
         // 显示ModelManage面板，隐藏其他面板
         if (ProjectManagePanel != null) {ProjectManagePanel.SetActive(false);ProjectMenu.GetComponent<PrivilegeControl>()?.SetChose(false);}
         if (ModelManagePanel != null) {ModelManagePanel.SetActive(true);ModelMenu.GetComponent<PrivilegeControl>()?.SetChose(true);}
@@ -114,6 +116,7 @@ public class Menu : MonoBehaviour
     
     private void ShowPrivilegePanel()
     {
+        if (!ManagementUiRules.CanChangePage()) return;
         // 显示PrivilegeManage面板，隐藏其他面板
         if (ProjectManagePanel != null) {ProjectManagePanel.SetActive(false);ProjectMenu.GetComponent<PrivilegeControl>()?.SetChose(false);}
         if (ModelManagePanel != null) {ModelManagePanel.SetActive(false);ModelMenu.GetComponent<PrivilegeControl>()?.SetChose(false);}

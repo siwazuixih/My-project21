@@ -18,6 +18,7 @@ public class Login : MonoBehaviour
     // Start is called before the first frame update
     void Start()
     {
+        EnsureBackgroundCamera();
         if (AccountTxt != null)
         {
             AccountTxt.Select();
@@ -35,6 +36,19 @@ public class Login : MonoBehaviour
         }
     }
     
+    // Overlay UI still needs a clearing camera to avoid the Editor's no-camera banner.
+    private void EnsureBackgroundCamera()
+    {
+        if (Camera.allCamerasCount != 0) return;
+        var background = new GameObject("LoginBackgroundCamera", typeof(Camera));
+        background.transform.SetParent(transform, false);
+        Camera camera = background.GetComponent<Camera>();
+        camera.clearFlags = CameraClearFlags.SolidColor;
+        camera.backgroundColor = new Color32(10, 22, 40, 255);
+        camera.cullingMask = 0;
+        camera.depth = -100;
+    }
+
     private bool isSwitchingFields = false;
     
     void Update()

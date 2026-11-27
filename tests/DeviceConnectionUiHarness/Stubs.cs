@@ -7,7 +7,7 @@ namespace UnityEngine
     public static class Application { public static string persistentDataPath; }
     public static class JsonUtility
     {
-        static readonly JsonSerializerOptions Options = new() { IncludeFields=true };
+        static readonly JsonSerializerOptions Options = new() { IncludeFields=true, IgnoreReadOnlyProperties=true };
         public static string ToJson(object value) => JsonSerializer.Serialize(value, Options);
         public static T FromJson<T>(string text) => JsonSerializer.Deserialize<T>(text, Options);
         public static void FromJsonOverwrite(string text, object target)
@@ -71,6 +71,7 @@ namespace UnityEngine.UI
     public class Text { public string text; }
     public class Button
     {
+        public bool interactable = true;
         public UnityEngine.GameObject gameObject=new();
         public string name=>gameObject.name;
         public UnityEngine.RectTransform Rect=new();

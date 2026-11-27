@@ -294,7 +294,7 @@ public partial class DobotController
                 await AbortOwnerAsync();
                 throw;
             }
-            return new RobotReply { token = ownerToken, simulated = ownerSimulation, result = "acquired", contact_profile = "contact-compliant-v2-20261029" };
+            return new RobotReply { token = ownerToken, simulated = ownerSimulation, result = "acquired", contact_profile = "contact-recovery-v4-20261105" };
         }
         if (r.op == "status") return CopyRobotState();
         if (client != ownerClient || r.token != ownerToken || ownerToken == null) throw new Exception("无当前阶段运动权限");

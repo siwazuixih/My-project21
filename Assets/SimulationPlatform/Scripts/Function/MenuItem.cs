@@ -46,6 +46,8 @@ public class MenuItem : MonoBehaviour
     /// <param name="index">菜单项下标</param>
     public void OnClickMenuItem(int index)
     {
+        if (!ManagementUiRules.CanChangePage()) return;
+
         // 索引越界保护
         if (index < 0 || index >= contentPanels.Count)
         {

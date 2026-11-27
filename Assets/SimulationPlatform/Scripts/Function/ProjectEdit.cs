@@ -1,22 +1,37 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.UI;
 
 public class ProjectEdit : ModelImport
 {
+    protected override bool IsManagementPreview => true;
+
     public Button SaveProjectBtn;
     public InputField ProjectNameInput;
     public InputField ProjectModelInput;
     public InputField ProjectCommentInput;
     public Dropdown ProjectDropdown;
     
+    /// <summary>编辑页左上角返回箭头</summary>
+    public Button BackBtn;
+    /// <summary>底栏取消按钮</summary>
+    public Button CancelBtn;
+    /// <summary>恢复 45 度视角</summary>
+    public Button RefreshViewBtn;
+    /// <summary>缩放到居中填满查看</summary>
+    public Button FocusViewBtn;
+    /// <summary>页面标题（新建/编辑项目）</summary>
+    public Text TitleText;
+    /// <summary>面包屑末尾标题（新建/编辑项目）</summary>
+    public Text TitleCrumbText;
+
     public Project Project { get; set; }
     
     // 场景ID列表，用于下拉菜单选择
-    private List<string> sceneIdList = new List<string>();
+    private readonly List<string> sceneIdList = new List<string>();
     private string selectedSceneId;
 
     // Start is called before the first frame update
@@ -28,57 +43,110 @@ public class ProjectEdit : ModelImport
         {
             SaveProjectBtn.onClick.AddListener(OnSaveProjectBtnClick);
         }
-
+        if (CancelBtn != null)
+        {
+            CancelBtn.onClick.AddListener(OnExitBtnClick);
+        }
+        if (RefreshViewBtn != null)
+        {
+            RefreshViewBtn.onClick.AddListener(ResetView45);
+        }
+        if (FocusViewBtn != null)
+        {
+            FocusViewBtn.onClick.AddListener(FocusModel);
+        }
         if (ProjectDropdown != null)
         {
             ProjectDropdown.onValueChanged.AddListener(OnSceneDropdownValueChanged);
         }
-
-        // 初始化输入框值
-        //InitializeInputFields();
     }
     
-    // 当GameObject激活时调用
+    // 宿主常驻激活，页面通过 ShowEditPage 打开
     private void OnEnable()
     {
-        // 显示对应文本
-        InitializeInputFields();
-        
-        // 填充场景下拉菜单
-        PopulateSceneDropdown();
-
-        // 加载模型
-        if (Project != null && Project.Scene != null && Project.Scene.Id != null)
+        if (Project == null)
         {
-            LoadModelFromProject(Project.Scene.Id);
+            return;
         }
+
+        InitializeInputFields();
+        PopulateSceneDropdown();
+    }
+        
+    /// <summary>
+    /// 打开项目编辑页（项目列表的“新建/编辑”入口）。
+    /// </summary>
+    public void ShowEditPage(Project project)
+    {
+        if (CancelBtn != null) UIUtil.AlignFooterActions(SaveProjectBtn, CancelBtn);
+        ResetEditPreview();
+        Project = project;
+        if (!gameObject.activeSelf) gameObject.SetActive(true);
+
+        if (BasePanel != null)
+        {
+            BasePanel.SetActive(true);
+        }
+        UpdateTitle();
+
+        ClearInputFields();
+        InitializeInputFields();
+        PopulateSceneDropdown();
+    }
+
+    /// <summary>
+    /// 更新页面标题：新建时显示“新建项目”，打开已有项目时显示“编辑项目”。
+    /// </summary>
+    private void UpdateTitle()
+    {
+        string title = Project == null ? "新建项目" : "编辑项目";
+
+        if (TitleText != null)
+        {
+            TitleText.text = title;
+        }
+        if (TitleCrumbText != null)
+        {
+            TitleCrumbText.text = title;
+        }
+    }
+
+    /// <summary>
+    /// 预览图与其他页面共用同一张 RenderTexture，没有模型时隐藏，避免残留上一个模型。
+    /// </summary>
+    private void UpdatePreviewVisibility()
+    {
+        if (ModelDisplayImage == null)
+        {
+            return;
+        }
+
+        ModelDisplayImage.enabled = currentModel != null && !IsModelLoading;
     }
     
     private void InitializeInputFields()
     {
-        if (Project != null)
+        if (Project == null)
         {
-            if (ProjectNameInput != null)
-            {
-                ProjectNameInput.text = Project.Name;
-            }
-            /*if (ProjectModelInput != null)
-            {
-                ProjectModelInput.text = Project.Model;
-            }*/
-            if (ProjectCommentInput != null)
-            {
-                ProjectCommentInput.text = Project.Comment;
-            }
+            return;
+        }
+
+        if (ProjectNameInput != null)
+        {
+            ProjectNameInput.text = Project.Name ?? "";
+        }
+        if (ProjectCommentInput != null)
+        {
+            ProjectCommentInput.text = Project.Comment ?? "";
         }
     }
 
     private void OnSaveProjectBtnClick()
     {
         Debug.Log("Save Project button clicked");
-        // 保存输入框值到Project对象
         SaveProjectValues();
     }
+
     protected override void OnExitBtnClick()
     {
         base.OnExitBtnClick();
@@ -88,6 +156,9 @@ public class ProjectEdit : ModelImport
         
         // 清空输入框内容
         ClearInputFields();
+
+        UpdateTitle();
+        UpdatePreviewVisibility();
         
         // 退出后刷新项目列表
         RefreshProjectList();
@@ -113,7 +184,6 @@ public class ProjectEdit : ModelImport
     /// </summary>
     private void RefreshProjectList()
     {
-        // 查找ProjectList组件
         ProjectList projectList = FindObjectOfType<ProjectList>();
         if (projectList != null)
         {
@@ -126,10 +196,85 @@ public class ProjectEdit : ModelImport
         }
     }
 
+    /// <summary>
+    /// 恢复 45 度俯视视角，模型整体可见。
+    /// </summary>
+    private void ResetView45()
+    {
+        if (currentModel == null || modelCamera == null)
+        {
+            return;
+        }
 
+        Bounds bounds = CalculateModelBounds(currentModel);
+        float distance = GetEditPreviewDistance(bounds, false);
+
+        Quaternion rotation = Quaternion.Euler(30f, -45f, 0f);
+        modelCamera.orthographic = false;
+        modelCamera.transform.rotation = rotation;
+        modelCamera.transform.position = bounds.center - rotation * Vector3.forward * distance;
+
+        SyncMouseCameraDistance();
+    }
+
+    /// <summary>
+    /// 保持当前朝向，缩放到模型居中且约占屏幕高度一半。
+    /// </summary>
+    private void FocusModel()
+    {
+        if (currentModel == null || modelCamera == null)
+        {
+            return;
+        }
+
+        Bounds bounds = CalculateModelBounds(currentModel);
+        float distance = GetEditPreviewDistance(bounds, true);
+
+        Vector3 forward = modelCamera.transform.rotation * Vector3.forward;
+        modelCamera.transform.position = bounds.center - forward * distance;
+
+        SyncMouseCameraDistance();
+    }
+
+    private void SyncMouseCameraDistance()
+    {
+        if (ModelDisplayImage == null)
+        {
+            return;
+        }
+
+        ModelMouseInteraction interaction = ModelDisplayImage.GetComponent<ModelMouseInteraction>();
+        if (interaction != null)
+        {
+            interaction.SyncCameraDistance();
+        }
+    }
+
+    protected override void OnPreviewReady()
+    {
+        UpdatePreviewVisibility();
+        ResetView45();
+    }
 
     private void SaveProjectValues()
     {
+        if (string.IsNullOrWhiteSpace(ProjectNameInput?.text))
+        {
+            MessageManage.ShowMessage("请填写项目名称", 2);
+            return;
+        }
+        SceneModel selectedScene = string.IsNullOrEmpty(selectedSceneId) ? null : ModelManager.GetScene(selectedSceneId);
+        if (selectedScene == null || !ManagementUiRules.ModelFileExists(selectedScene.Glb?.FilePath))
+        {
+            MessageManage.ShowMessage("请选择模型文件有效的场景", 2);
+            return;
+        }
+        if (IsModelLoading || currentModel == null)
+        {
+            MessageManage.ShowMessage("请等待场景模型成功加载后再保存", 2);
+            return;
+        }
+
         bool isNewProject = Project == null;
 
         // 快照旧值，用于生成编辑前后的字段对比日志
@@ -144,12 +289,8 @@ public class ProjectEdit : ModelImport
         }
         if (ProjectNameInput != null)
         {
-            Project.Name = ProjectNameInput.text;
+            Project.Name = ProjectNameInput.text.Trim();
         }
-        /*if (ProjectModelInput != null)
-        {
-            Project.Model = ProjectModelInput.text;
-        }*/
         if (ProjectCommentInput != null)
         {
             Project.Comment = ProjectCommentInput.text;
@@ -167,12 +308,17 @@ public class ProjectEdit : ModelImport
             Project.Scene = new Scene();
         }
         Project.Scene.Id = selectedSceneId;
-        Debug.Log("Project.Scene.Id已更新为: " + selectedSceneId);
+
+        // 记录最后编辑时间，项目管理列表用于展示
+        Project.Time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
 
         // 直接保存到xml
         ProjectManager.Save();
         MessageManage.ShowMessage("保存成功", 1);
-        Debug.Log("Project已存在，只更新值并保存");
+        Debug.Log(isNewProject ? "新Project已保存" : "Project已更新并保存");
+
+        // 保存后留在编辑页，标题切换为“编辑项目”
+        UpdateTitle();
 
         if (isNewProject)
         {
@@ -243,21 +389,23 @@ public class ProjectEdit : ModelImport
             return;
         }
         
-        // 清空下拉菜单和ID列表
+        ProjectDropdown.SetValueWithoutNotify(0);
         ProjectDropdown.options.Clear();
         sceneIdList.Clear();
         
-        // 获取所有场景
-        var scenes = ModelManager.XmlModel.Scenes;
+        var scenes = ModelManager.XmlModel != null ? ModelManager.XmlModel.Scenes : null;
         if (scenes == null || scenes.Count == 0)
         {
             Debug.LogWarning("没有可用的场景");
+            selectedSceneId = null;
+            ProjectDropdown.RefreshShownValue();
+            ResetEditPreview();
+            UpdatePreviewVisibility();
             return;
         }
 
         selectedSceneId = null;
 
-        // 为每个场景创建选项
         foreach (var scene in scenes)
         {
             if (!string.IsNullOrEmpty(scene.Name))
@@ -279,10 +427,19 @@ public class ProjectEdit : ModelImport
             int index = sceneIdList.IndexOf(Project.Scene.Id);
             if (index >= 0)
             {
-                ProjectDropdown.value = index;
+                ProjectDropdown.SetValueWithoutNotify(index);
                 selectedSceneId = Project.Scene.Id;
             }
+            else
+            {
+                ProjectDropdown.options.Insert(0, new Dropdown.OptionData("原场景已不存在，请重新选择"));
+                sceneIdList.Insert(0, null);
+                ProjectDropdown.SetValueWithoutNotify(0);
+                selectedSceneId = null;
+            }
         }
+
+        ProjectDropdown.RefreshShownValue();
         LoadModelFromProject(selectedSceneId);
 
         Debug.Log("场景下拉菜单填充完成，共" + ProjectDropdown.options.Count + "个场景");
@@ -302,11 +459,12 @@ public class ProjectEdit : ModelImport
     }
     
     /// <summary>
-    /// 从Project的glb.FilePath加载模型
+    /// 从场景的 glb.FilePath 加载模型用于预览
     /// </summary>
     private void LoadModelFromProject(string sceneId)
     {
-        if (sceneId != null)
+        ResetEditPreview();
+        if (!string.IsNullOrEmpty(sceneId))
         {
             var sceneModel = ModelManager.GetScene(sceneId);
             if (sceneModel != null && sceneModel.Glb != null && !string.IsNullOrEmpty(sceneModel.Glb.FilePath))
@@ -315,6 +473,10 @@ public class ProjectEdit : ModelImport
                 return;
             }
         }
+
+        // 没有可用场景模型时清掉预览，避免残留上一个模型
+        ResetEditPreview();
+        UpdatePreviewVisibility();
         Debug.Log("Scene或模型路径为空，无法加载模型");
     }
 

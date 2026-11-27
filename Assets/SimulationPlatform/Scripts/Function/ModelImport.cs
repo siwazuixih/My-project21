@@ -18,8 +18,59 @@ public class ModelImport : MonoBehaviour
     public InputField ModelPathInput;
     public Boolean UseImportCamera = true;
 
+    /// <summary>导入对话框的文件过滤器，子类可覆盖（例如场景只允许 glb）</summary>
+    protected virtual string ModelFileFilter =>
+        "glTF模型(*.gltf;*.glb)\0*.gltf;*.glb\0所有文件(*.*)\0*.*\0\0";
+
     protected GameObject currentModel;
     protected string modelFilePath;
+    protected bool IsModelLoading { get; private set; }
+    protected virtual bool IsManagementPreview => false;
+    private int modelLoadRevision;
+    private bool modelInstantiationActive;
+
+    // Only the management pages call this when changing entries. Keep ModelParent's
+    // hierarchy intact because collision sidecars refer to paths beneath the GLB root.
+    protected void ResetEditPreview()
+    {
+        modelLoadRevision++;
+        IsModelLoading = false;
+        if (currentModel != null) Destroy(currentModel);
+        currentModel = null;
+        modelFilePath = null;
+        if (ModelDisplayImage != null)
+        {
+            ModelDisplayImage.enabled = false;
+            ModelMouseInteraction interaction = ModelDisplayImage.GetComponent<ModelMouseInteraction>();
+            if (interaction != null) interaction.modelTransform = null;
+        }
+    }
+
+    protected virtual void OnPreviewReady() { }
+
+    // Management-camera units follow the imported model's world bounds. This is
+    // deliberately separate from the existing RunScene auto-framing path.
+    protected float GetEditPreviewDistance(Bounds bounds, bool focus)
+    {
+        float radius = Mathf.Max(bounds.extents.magnitude, .0001f);
+        if (ModelDisplayImage != null)
+        {
+            Rect rect = ModelDisplayImage.rectTransform.rect;
+            if (rect.width > 0 && rect.height > 0) modelCamera.aspect = rect.width / rect.height;
+        }
+        float vertical = modelCamera.fieldOfView * .5f * Mathf.Deg2Rad;
+        float horizontal = Mathf.Atan(Mathf.Tan(vertical) * modelCamera.aspect);
+        float distance = radius / Mathf.Tan(Mathf.Min(vertical, horizontal)) * (focus ? 2f : 1.15f);
+        modelCamera.orthographic = false;
+        modelCamera.nearClipPlane = Mathf.Max(radius * .001f, .00001f);
+        modelCamera.farClipPlane = Mathf.Max(10f, radius * 40f, distance * 4f);
+        return distance;
+    }
+
+    private void FinishModelLoad(int revision)
+    {
+        if (revision == modelLoadRevision) IsModelLoading = false;
+    }
 
     public void Start()
     {
@@ -41,8 +92,7 @@ public class ModelImport : MonoBehaviour
     {
         Debug.Log("Exit button clicked");
         BasePanel.SetActive(false);
-        Destroy(currentModel);
-        currentModel = null;
+        ResetEditPreview();
     }
 
     internal void OnImportJointBtnClick()
@@ -53,7 +103,7 @@ public class ModelImport : MonoBehaviour
         {
             filePath = FileDialogUtility.OpenFileDialog(
                 "选择模型文件",
-                "glTF模型(*.gltf;*.glb)\0*.gltf;*.glb\0所有文件(*.*)\0*.*\0\0"
+                ModelFileFilter
             );
             //string filePath = "F:\\data\\mujoco-3.3.4-windows-x86_64\\model\\universal_robots_ur10e\\CR10AF\\jicang.glb";
         } else
@@ -63,8 +113,21 @@ public class ModelImport : MonoBehaviour
 
         if (!string.IsNullOrEmpty(filePath))
         {
+            if (!ValidateImportFile(filePath, out string error))
+            {
+                Debug.LogWarning(error);
+                MessageManage.ShowMessage(error, 1);
+                return;
+            }
             LoadModel(filePath);
         }
+    }
+
+    /// <summary>子类可覆盖以限制可导入的文件类型</summary>
+    protected virtual bool ValidateImportFile(string filePath, out string error)
+    {
+        error = null;
+        return true;
     }
 
     // 加载glTF/GLB模型（打包后运行时支持）
@@ -91,7 +154,10 @@ public class ModelImport : MonoBehaviour
 
         MessageManage.ShowMessage("模型加载中...");
         modelFilePath = physicalPath;
-        StartCoroutine(InstantiateGltfModel(PathTool.ToFileUri(physicalPath)));
+        int revision = ++modelLoadRevision;
+        IsModelLoading = true;
+        if (IsManagementPreview && ModelDisplayImage != null) ModelDisplayImage.enabled = false;
+        StartCoroutine(InstantiateGltfModel(PathTool.ToFileUri(physicalPath), physicalPath, revision));
     }
 
     protected virtual String LoadModelFromFile(string filePath)
@@ -129,7 +195,7 @@ public class ModelImport : MonoBehaviour
     }
 
     // 实例化glTF模型（使用glTFast插件）
-    private IEnumerator InstantiateGltfModel(string filePath)
+    private IEnumerator InstantiateGltfModel(string filePath, string physicalPath, int revision)
     {
         if (currentModel != null)
         {
@@ -142,11 +208,14 @@ public class ModelImport : MonoBehaviour
 
         // 加载并实例化模型
         yield return new WaitUntil(() => loadTask.IsCompleted);
+        if (revision != modelLoadRevision) { gltf.Dispose(); yield break; }
 
-        if (loadTask.IsFaulted)
+        if (loadTask.IsFaulted || loadTask.IsCanceled)
         {
             Debug.LogError($"glTF模型加载失败: {loadTask.Exception}");
             MessageManage.ShowMessage("glTF模型加载失败", 1);
+            FinishModelLoad(revision);
+            gltf.Dispose();
             yield break;
         }
 
@@ -155,13 +224,34 @@ public class ModelImport : MonoBehaviour
             if (gltf.SceneCount == 0)
             {
                 Debug.LogError($"模型无场景数据，无法实例化");
+                FinishModelLoad(revision);
+                gltf.Dispose();
                 yield break;
             }
 
             gltf.GetSourceRoot().scene = 0;
 
-            Task instantiateTask = gltf.InstantiateMainSceneAsync(ModelParent);
-            yield return new WaitUntil(() => instantiateTask.IsCompleted);
+            // Serialize instantiation into the shared preview host. A late load may
+            // finish, but must never overwrite a newer entry or a closed page.
+            while (modelInstantiationActive) yield return null;
+            if (revision != modelLoadRevision) { gltf.Dispose(); yield break; }
+            var previousChildren = new HashSet<Transform>();
+            foreach (Transform child in ModelParent) previousChildren.Add(child);
+            modelInstantiationActive = true;
+            Task instantiateTask = null;
+            try { instantiateTask = gltf.InstantiateMainSceneAsync(ModelParent); }
+            catch (Exception error) { Debug.LogException(error); }
+            if (instantiateTask != null) yield return new WaitUntil(() => instantiateTask.IsCompleted);
+            modelInstantiationActive = false;
+            if (revision != modelLoadRevision || instantiateTask == null || instantiateTask.IsFaulted || instantiateTask.IsCanceled)
+            {
+                foreach (Transform child in ModelParent)
+                    if (!previousChildren.Contains(child)) Destroy(child.gameObject);
+                FinishModelLoad(revision);
+                gltf.Dispose();
+                if (revision == modelLoadRevision) MessageManage.ShowMessage("模型实例化失败", 2);
+                yield break;
+            }
 
             if (instantiateTask.IsFaulted)
             {
@@ -172,18 +262,22 @@ public class ModelImport : MonoBehaviour
                 if (ModelParent.childCount == 0)
                 {
                     Debug.LogError("模型实例化失败，modelParent没有子物体！可能模型为空或格式错误。");
+                    FinishModelLoad(revision);
+                    gltf.Dispose();
                     yield break;
                 }
 
                 currentModel = ModelParent.GetChild(ModelParent.childCount - 1).gameObject;
-                currentModel.name = Path.GetFileNameWithoutExtension(modelFilePath);
+                currentModel.name = Path.GetFileNameWithoutExtension(physicalPath);
 
                 Task onModelLoadedTask = OnModelLoaded(currentModel);
                 yield return new WaitUntil(() => onModelLoadedTask.IsCompleted);
+                if (revision != modelLoadRevision) { gltf.Dispose(); yield break; }
                 if (onModelLoadedTask.IsFaulted)
                 {
                     Debug.LogException(onModelLoadedTask.Exception);
                     MessageManage.ShowMessage("模型初始化失败", 2);
+                    FinishModelLoad(revision);
                     yield break;
                 }
 
@@ -263,14 +357,26 @@ public class ModelImport : MonoBehaviour
                     }
                 }
 
-                Debug.Log("模型加载成功：" + currentModel.name);
-                MessageManage.ShowMessage("模型加载成功：" + currentModel.name, 1);
+                FinishModelLoad(revision);
+                OnPreviewReady();
+
+                // 提示里显示原始文件名：没有记录时去掉复制时追加的时间戳
+                string displayName = PathTool.GetDisplayModelFileName(null, modelFilePath);
+                if (string.IsNullOrEmpty(displayName))
+                {
+                    displayName = currentModel.name;
+                }
+
+                Debug.Log("模型加载成功：" + displayName);
+                MessageManage.ShowMessage("模型加载成功：" + displayName, 1);
             }
         }
         else
         {
             Debug.LogError($"glTF模型解析失败！");
             MessageManage.ShowMessage("glTF模型解析失败！", 1);
+            FinishModelLoad(revision);
+            gltf.Dispose();
         }
     }
     /// <summary>
@@ -278,7 +384,7 @@ public class ModelImport : MonoBehaviour
     /// </summary>
     /// <param name="model">模型GameObject</param>
     /// <returns>模型的边界框</returns>
-    private Bounds CalculateModelBounds(GameObject model)
+    protected Bounds CalculateModelBounds(GameObject model)
     {
         Bounds bounds = new Bounds();
         Renderer[] renderers = model.GetComponentsInChildren<Renderer>();

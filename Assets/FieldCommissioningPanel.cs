@@ -36,14 +36,28 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
     private int historyTargetNumber;
     private readonly ManualTargetGate manualGate = new ManualTargetGate();
     private readonly ManualTargetGate legacyChassisGate = new ManualTargetGate();
-    private bool semiAutomatic, continueRequestPending;
+    private bool semiAutomatic, continueRequestPending, usesChassis, usesLift;
     private ArmTrajectoryTiming trajectoryTiming;
     public bool SemiAutomaticActive => Busy && semiAutomatic;
     public bool WaitingForContinue => SemiAutomaticActive && manualGate.Waiting && !continueRequestPending &&
         cancellation != null && !cancellation.IsCancellationRequested;
     public bool WaitingForChassisConfirmation => Busy && legacyChassisGate.Waiting &&
         cancellation != null && !cancellation.IsCancellationRequested;
-    private enum RunMode { Vision, Contact, Single, Multiple, InsertOnly, WithdrawOnly, SemiSingle, SemiMultiple }
+    public bool WaitingForAssemblyConfirmation => Busy && servo != null && servo.WaitingForAssemblyConfirmation &&
+        cancellation != null && !cancellation.IsCancellationRequested;
+    public string AssemblyConfirmationLabel => servo != null ? servo.AssemblyConfirmationLabel : "确认工序";
+    public async void ConfirmAssembly()
+    {
+        if (!WaitingForAssemblyConfirmation) return;
+        try
+        {
+            robot.CheckFieldHealth();
+            var result = await servo.ConfirmAssemblyAsync();
+            if (!result.Success) SetMessage(result.Error);
+        }
+        catch (Exception e) { SetMessage("工序确认失败：" + e.Message); RequestStop(); }
+    }
+    private enum RunMode { Vision, Contact, Single, Multiple, InsertOnly, WithdrawOnly, UnloadOnly, SemiSingle, SemiMultiple }
 
     public Task StartSemiAutomaticAsync(bool singleTarget)
     {
@@ -106,8 +120,8 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
             if (SemiAutomaticActive && manualGate.Waiting) robot.RequireFieldTrajectoryHold();
             if (legacyChassisGate.Waiting && (commander.chassisTCP == null || !commander.chassisTCP.FieldConnectedTo(sessionSettings.chassisIp, false)))
                 throw new IOException("等待人工确认时底盘连接已断开");
-            if ((commander.chassisTCP != null && commander.chassisTCP.CancellationVersion != chassisStopVersion) ||
-                (commander.liftTCP != null && commander.liftTCP.StopVersion != liftStopVersion))
+            if ((usesChassis && commander.chassisTCP != null && commander.chassisTCP.CancellationVersion != chassisStopVersion) ||
+                (usesLift && commander.liftTCP != null && commander.liftTCP.StopVersion != liftStopVersion))
                 throw new OperationCanceledException("底盘/升降收到停止请求");
         }
         catch (Exception e)
@@ -120,7 +134,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
     {
         var settings = FieldCommissioningSettings.Parse(configText);
         if (settings == null) throw new ArgumentException("配置为空");
-        settings.Validate(motion, false);
+        if (motion) settings.ValidateRobotMotion(false);
         return settings;
     }
     private void OnGUI()
@@ -136,7 +150,16 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         if (GUI.Button(new Rect(10, 115, 150, 32), "现场联调 / 参数")) { visible = !visible; if (visible) chassisJogVisible = false; }
         DrawChassisJogEntry();
         if (SemiAutomaticActive || WaitingForChassisConfirmation) GUI.Box(new Rect(330, 115, Mathf.Max(100, Screen.width - 670), 32), message);
-        if (!visible) return;
+        if (!visible)
+        {
+            if (WaitingForAssemblyConfirmation)
+            {
+                GUI.Box(new Rect(170, 155, Mathf.Max(260, Screen.width - 510), 70), servo.AssemblyConfirmationText,
+                    new GUIStyle(GUI.skin.box) { wordWrap = true, alignment = TextAnchor.MiddleLeft });
+                if (GUI.Button(new Rect(170, 230, 220, 36), AssemblyConfirmationLabel)) ConfirmAssembly();
+            }
+            return;
+        }
         float width = Mathf.Min(780, Screen.width - 20), height = Mathf.Min(850, Screen.height - 160);
         GUILayout.BeginArea(new Rect(10, 150, width, height), GUI.skin.box);
         panelScroll = GUILayout.BeginScrollView(panelScroll);
@@ -165,7 +188,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         DrawContactDirectionSelector();
         if (servo != null && servo.ContactSessionBlocked)
         {
-            GUILayout.Label("V2接触记录未解除：禁止重新开始实物流程。先人工解除接触，确认机械臂/电批已停止；不能靠重启或改行程续跑。", GUI.skin.box);
+            GUILayout.Label("接触状态尚未结束：成功卡入/泄力可由同一服务确认后继续退出；异常或重启遗留记录须人工解除接触后复核。", GUI.skin.box);
             contactReleasedConfirmed = GUILayout.Toggle(contactReleasedConfirmed, "我已现场确认批头脱离工件、机械约束解除（软件读数正常不能代替此确认）");
             GUI.enabled = !MotionLocked && !connectionBusy && contactReleasedConfirmed;
             if (GUILayout.Button("已人工解除接触：检查停止/受力并清除接触记录（不运动、不清零）")) _ = RecoverContactAsync();
@@ -182,13 +205,11 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         {
             var preview = FieldCommissioningSettings.Parse(configText);
             GUILayout.Label(preview.ContactEffectiveSummary, GUI.skin.box);
-            GUILayout.Label($"卡入：{preview.insertionMm:F2}mm / {preview.EffectiveInsertionSpeed:F2}mm/s，理论≥{preview.insertionMm / preview.EffectiveInsertionSpeed:F1}s，预算{preview.contactStageTimeoutSeconds:F1}s；" +
-                $"退出：{preview.withdrawalMm:F2}mm / {preview.EffectiveExitSpeed:F2}mm/s，理论≥{preview.withdrawalMm / preview.EffectiveExitSpeed:F1}s，预算{preview.exitStageTimeoutSeconds:F1}s。");
-            try { preview.ValidateContactBudget(true, true); }
-            catch (Exception e) { GUILayout.Label("接触预算待修正（不影响保存/连接/仅J1/J2）：" + e.Message, GUI.skin.box); }
+            GUILayout.Label(DescribeBudget(preview, true));
+            GUILayout.Label(DescribeBudget(preview, false));
         }
         catch { /* Keep invalid JSON editable. */ }
-        if (GUILayout.Button("补足V2预算并保存（只延长时间，不改行程/速度/力限）")) TryAction(SupplementContactBudgets);
+        if (GUILayout.Button("补足V4预算并保存（只延长时间，不改行程/速度/力限）")) TryAction(SupplementContactBudgets);
         scroll = GUILayout.BeginScrollView(scroll, GUILayout.Height(Mathf.Clamp(height - 350, 120, 470)));
         if (GUILayout.Button("从文件重新读取JSON（覆盖未保存内容）")) TryAction(ReloadConfigurationFile);
         GUILayout.Label("JSON参数：角度deg，距离mm（底盘速度m/s），时间s。六轴限位必须现场填写。\n机械臂连接统一采用已保存JSON的robotIp/dashboardPort/feedbackPort；修改后先保存再连接。\nmaxJointStepDeg是规划采样步长（通常5°），不是整段转角上限。\n下方确认不保存；修改参数后请重新核对。firstTarget为从1开始的目标编号。");
@@ -200,6 +221,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         GUI.enabled = !MotionLocked && !connectionBusy && confirmed;
         GUILayout.BeginHorizontal();
         if (GUILayout.Button("仅机械臂插入（电批不转）")) _ = RunAsync(RunMode.InsertOnly);
+        if (GUILayout.Button("仅泄力（电批不转）")) _ = RunAsync(RunMode.UnloadOnly);
         if (GUILayout.Button("仅机械臂退出（电批不转）")) _ = RunAsync(RunMode.WithdrawOnly);
         GUILayout.EndHorizontal();
         GUILayout.BeginHorizontal();
@@ -209,8 +231,13 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         if (GUILayout.Button("④ 从目标连续运行")) _ = RunAsync(RunMode.Multiple);
         GUILayout.EndHorizontal();
         GUI.enabled = true;
+        if (WaitingForAssemblyConfirmation)
+        {
+            GUILayout.Label(servo.AssemblyConfirmationText, GUI.skin.box);
+            if (GUILayout.Button(AssemblyConfirmationLabel, GUILayout.Height(36))) ConfirmAssembly();
+        }
         if (WaitingForChassisConfirmation && GUILayout.Button("确认底盘位置/朝向正确且已停稳，继续升降/机械臂（旧模式）", GUILayout.Height(36))) ConfirmLegacyChassis();
-        if (WaitingForContinue && GUILayout.Button("确认已对位，跳过视觉并执行卡入—拧紧—退出", GUILayout.Height(36))) ContinueSemiAutomatic();
+        if (WaitingForContinue && GUILayout.Button("确认已对位且开口/齿位/固定扳手已准备好，开始V4装配", GUILayout.Height(36))) ContinueSemiAutomatic();
         if (GUILayout.Button("停止本次流程（非硬件急停）", GUILayout.Height(36))) RequestStop();
         if (!Busy && robot != null && robot.FieldWorkflowActive && GUILayout.Button("重试停止确认并解除本机流程锁")) _ = RecoverAsync();
         GUILayout.Label("配置：" + configPath + "\n最近报告：" + (reportPath ?? "尚无") + "\n真实开始运行：粗定位末点确认→人工继续→拧紧→返程；每个目标重新确认。\n单目标选项开启只做一个目标；关闭则逐目标运行。离线验证仍使用全流程验证（模拟）。");
@@ -251,11 +278,21 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
             throw new InvalidOperationException("流程执行中不能切换底盘模式，请先停止并确认");
         var s = FieldCommissioningSettings.Parse(configText);
         if (s == null) throw new ArgumentException("配置为空");
-        s.useLegacyChassisTiming = legacy; s.Validate(false, false);
+        s.useLegacyChassisTiming = legacy;
         configText = JsonUtility.ToJson(s, true); confirmed = false;
         SetMessage(legacy ? "已选择底盘旧模式：估时后须人工确认停稳；请保存参数并重新安全确认" : "已选择底盘新模式：任务状态确认；请保存参数并重新安全确认");
     }
     private void TryAction(Action action) { try { action(); } catch (Exception e) { SetMessage(e.Message); } }
+    private static string DescribeBudget(FieldCommissioningSettings settings, bool insert)
+    {
+        string stage = insert ? "卡入" : "退出";
+        try
+        {
+            float configured = insert ? settings.contactStageTimeoutSeconds : settings.exitStageTimeoutSeconds;
+            return $"{stage}预算：{settings.ContactBudget(insert):F1}s（" + (configured == 0 ? "自动估算，不写回JSON" : "使用显式时限") + "）";
+        }
+        catch (Exception e) { return stage + "参数待核对（只影响使用该阶段的动作）：" + e.Message; }
+    }
     private void SupplementContactBudgets()
     {
         if (MotionLocked || connectionBusy) throw new InvalidOperationException("流程/连接中不能改预算");
@@ -264,7 +301,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         string text = JsonUtility.ToJson(settings, true);
         AtomicWrite(configPath, text);
         configText = text; confirmed = false; contactReleasedConfirmed = false;
-        SetMessage($"仅补足并保存V2预算：卡入{settings.contactStageTimeoutSeconds:F0}s、退出{settings.exitStageTimeoutSeconds:F0}s；" +
+        SetMessage($"仅补足并保存V4预算：卡入{settings.contactStageTimeoutSeconds:F0}s、退出{settings.exitStageTimeoutSeconds:F0}s；" +
             "没有运动/改变行程/速度/力限。理论时间加余量不保证完成，仍须现场核对短行程并重新安全确认。");
     }
     private void ReloadConfigurationFile()
@@ -293,6 +330,8 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         }
         else
         {
+            if (!System.Net.IPAddress.TryParse(s.chassisIp, out _)) throw new ArgumentException("底盘IP无效");
+            if (!System.Net.IPAddress.TryParse(s.liftIp, out _) || s.liftPort < 1 || s.liftPort > 65535) throw new ArgumentException("升降IP/端口无效");
             if (commander.chassisTCP == null || commander.liftTCP == null) throw new InvalidOperationException("底盘/升降未绑定");
             commander.chassisTCP.robotIP = s.chassisIp; commander.chassisTCP.ConnectAll();
             if (commander.liftTCP.IsConnected())
@@ -313,6 +352,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
     }
     private async Task<string> CheckEnvironmentAsync(FieldCommissioningSettings s)
     {
+        s.ValidatePython();
         string script = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "ExternalCode", "commissioning_preflight.py"));
         if (!File.Exists(script)) throw new FileNotFoundException("缺少打包的环境检查脚本", script);
         using (var process = new System.Diagnostics.Process())
@@ -342,19 +382,28 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
             if (commander.AnyTaskRunning) throw new InvalidOperationException("已有任务运行");
             if (servo == null) servo = FindObjectOfType<ServoTighteningController>();
             if (servo == null) throw new InvalidOperationException("未找到电批控制器");
-            if (servo.ContactSessionBlocked) throw new InvalidOperationException("存在V2未解除接触记录：请先现场解除接触并使用面板复核，不能开始新目标/偏移/粗定位。");
+            if (servo.ContactSessionBlocked && mode != RunMode.WithdrawOnly && mode != RunMode.UnloadOnly) throw new InvalidOperationException("存在未解除接触记录：请先现场解除接触并使用面板复核，不能开始新目标/偏移/粗定位。");
             servo.ClearCycleFailure();
             sessionSettings = ReadSettings(true).Copy();
             var s = sessionSettings;
+            bool robotOnly = mode == RunMode.InsertOnly || mode == RunMode.WithdrawOnly || mode == RunMode.UnloadOnly;
             if (mode != RunMode.Vision)
             {
                 s.RequireContactDirection();
-                s.ValidateContactBudget(mode != RunMode.WithdrawOnly, mode != RunMode.InsertOnly);
+                s = sessionSettings = s.ResolveContactBudgets(!robotOnly || mode == RunMode.InsertOnly, !robotOnly || mode == RunMode.WithdrawOnly);
+                s.ValidatePython();
+                if (!robotOnly) s.ValidateTightening();
             }
             bool semi = mode == RunMode.SemiSingle || mode == RunMode.SemiMultiple;
             var frozenTiming = semi ? commander.CaptureArmTrajectoryTiming() : null;
             List<List<TrajectoryTask>> plan = semi ? commander.SnapshotSemiAutomaticPlan(s, mode == RunMode.SemiMultiple) :
                 mode == RunMode.Single || mode == RunMode.Multiple ? commander.SnapshotFieldPlan(s, mode == RunMode.Multiple) : null;
+            if (plan != null || mode == RunMode.Vision) s.ValidateRobotMotion();
+            if (mode == RunMode.Vision || mode == RunMode.Single || mode == RunMode.Multiple) s.ValidateVision();
+            usesChassis = plan != null && plan.Exists(g => g.Exists(t => t.type == TaskType.Chassis));
+            usesLift = plan != null && plan.Exists(g => g.Exists(t => t.type == TaskType.Lift));
+            if (usesChassis) s.ValidateChassis();
+            if (usesLift) s.ValidateLift();
             simulation.PrepareFieldMode();
             Busy = true; commander.isSequenceRunning = true; servo.FieldWorkflowOwned = true;
             semiAutomatic = semi; trajectoryTiming = frozenTiming; continueRequestPending = false;
@@ -371,7 +420,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
             RunRecorder.SetReportDirectory(reportPath, historyId);
             robot.BeginMotionDiagnostics(reportPath);
             SetMessage("启动 " + mode + "；参数已冻结");
-            await CheckEnvironmentAsync(s);
+            if (mode != RunMode.Vision) await CheckEnvironmentAsync(s);
             cancellation.Token.ThrowIfCancellationRequested();
             if (!robot.FieldConnectedTo(s))
                 throw new InvalidOperationException("机械臂连接与本次配置不一致；" + robot.DescribeFieldConnection(s));
@@ -388,26 +437,27 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
             robot.BeginFieldWorkflow(s); acquired = true;
             chassisStopVersion = commander.chassisTCP != null ? commander.chassisTCP.CancellationVersion : 0;
             liftStopVersion = commander.liftTCP != null ? commander.liftTCP.StopVersion : 0;
-            if (commander.chassisTCP != null)
+            if (usesChassis && commander.chassisTCP != null)
             {
                 commander.chassisTCP.FieldWorkflowOwned = true;
                 commander.chassisTCP.motionTimeoutSeconds = s.chassisTimeoutSeconds;
                 commander.chassisTCP.motionStartTimeoutSeconds = s.chassisStartTimeoutSeconds;
             }
-            commander.chassisMoveSpeedX = s.chassisSpeedMS; commander.chassisTurnSpeedW = s.chassisTurnRadS; commander.liftVelocity = s.liftSpeedMmS;
+            if (usesChassis) { commander.chassisMoveSpeedX = s.chassisSpeedMS; commander.chassisTurnSpeedW = s.chassisTurnRadS; }
+            if (usesLift) commander.liftVelocity = s.liftSpeedMmS;
             await robot.ConfirmFieldIdleAsync(cancellation.Token);
             if (mode != RunMode.Vision)
             {
-                await servo.PrepareFieldServiceAsync(s);
+                await servo.PrepareFieldServiceAsync(s, false, robotOnly, mode == RunMode.WithdrawOnly || mode == RunMode.UnloadOnly);
                 contactPrepared = true;
                 cancellation.Token.ThrowIfCancellationRequested();
-                await servo.RequireFieldToolReadyAsync(mode != RunMode.InsertOnly && mode != RunMode.WithdrawOnly);
+                await servo.RequireFieldToolReadyAsync(!robotOnly);
             }
             if (plan == null)
             {
                 if (mode == RunMode.Vision) await VisionAsync(s, cancellation.Token);
-                else if (mode == RunMode.InsertOnly || mode == RunMode.WithdrawOnly)
-                    await RobotOnlyAsync(s, mode == RunMode.InsertOnly, cancellation.Token);
+                else if (robotOnly)
+                    await RobotOnlyAsync(s, mode == RunMode.InsertOnly, cancellation.Token, mode == RunMode.UnloadOnly);
                 else await ContactAsync(s, cancellation.Token);
             }
             else await FieldWorkflowSequence.ExecuteAsync(plan,
@@ -415,7 +465,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
                 () => semi ? WaitForManualContinueAsync(s, cancellation.Token) : VisionAsync(s, cancellation.Token), () => ContactAsync(s, cancellation.Token),
                 index => SetMessage("目标 " + (index + 1) + " 已完成"), cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
-            outcome = mode == RunMode.InsertOnly || mode == RunMode.WithdrawOnly
+            outcome = robotOnly
                 ? "机械臂单测执行结束；实际行程见末端测量（不等于到位验收）" : "流程完成";
             success = true;
         }
@@ -534,7 +584,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
     private async Task WaitForManualContinueAsync(FieldCommissioningSettings s, CancellationToken cancel)
     {
         var actual = robot.RequireFieldTrajectoryHold();
-        SetMessage($"目标{historyTargetNumber}：机械臂粗定位末点已确认；等待人工对位确认（视觉未执行）");
+        SetMessage($"目标{historyTargetNumber}：机械臂粗定位末点已确认；等待对位及开口/齿位/固定扳手准备确认（视觉未执行）");
         if (RunRecorder.IsCurrent(historyId)) RunRecorder.RecordStep($"目标{historyTargetNumber} / 等待人工继续", "仅关节到位，不代表末端已对准实物", historyId);
         await manualGate.WaitAsync(historyTargetNumber, actual, cancel);
         cancel.ThrowIfCancellationRequested();
@@ -575,7 +625,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         try
         {
             var result = await servo.RunContactCycleAsync(false, cancel,
-                s.ContactCycleBudget);
+                s.ContactCycleBudget, SemiAutomaticActive);
             if (!result.Success) throw new IOException(result.Error);
             if (RunRecorder.IsCurrent(historyId)) RunRecorder.RecordStep($"目标{historyTargetNumber} / 卡入—拧紧—退出", "周期成功返回；力矩/角度未采集到历史", historyId);
         }
@@ -589,15 +639,16 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         if (acquired && !string.IsNullOrEmpty(robot.ContactAcquisitionError)) return robot.ContactAcquisitionError;
         return monitorFailure ?? fallback;
     }
-    private async Task RobotOnlyAsync(FieldCommissioningSettings s, bool insert, CancellationToken cancel)
+    private async Task RobotOnlyAsync(FieldCommissioningSettings s, bool insert, CancellationToken cancel, bool unload = false)
     {
         cancel.ThrowIfCancellationRequested();
         robot.PermitFieldContact(true); servo.SetRealToolMotionEnabled(false);
         try
         {
-            var result = await servo.RunRobotOnlyCycleAsync(insert, cancel, (insert ? s.contactStageTimeoutSeconds : s.exitStageTimeoutSeconds) + 20);
+            var result = unload ? await servo.RunUnloadCycleAsync(cancel, 80) :
+                await servo.RunRobotOnlyCycleAsync(insert, cancel, (insert ? s.contactStageTimeoutSeconds : s.exitStageTimeoutSeconds) + 20);
             if (!result.Success) throw new IOException(result.Error);
-            if (RunRecorder.IsCurrent(historyId)) RunRecorder.RecordStep(insert ? "机械臂单独插入" : "机械臂单独退出", robot.MotionDiagnosticSummary, historyId);
+            if (RunRecorder.IsCurrent(historyId)) RunRecorder.RecordStep(unload ? "机械臂单独泄力" : insert ? "机械臂单独插入" : "机械臂单独退出", robot.MotionDiagnosticSummary, historyId);
         }
         finally { robot.PermitFieldContact(false); }
     }
@@ -620,8 +671,8 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         // 先启动机器人/电批异步停止，再执行同步Modbus，避免它阻塞前两者。
         Task arm = robot.StopFieldMotionAsync();
         Task<ServoTighteningController.CommandResult> tool = stopTool && servo.ProgramReady ? servo.StopToolAsync() : null;
-        Task chassis = commander.chassisTCP != null ? commander.chassisTCP.StopMovementAsync() : Task.CompletedTask;
-        try { commander.liftTCP?.StopCylinder(); } catch (Exception e) { failures.Add(e.Message); }
+        Task chassis = usesChassis && commander.chassisTCP != null ? commander.chassisTCP.StopMovementAsync() : Task.CompletedTask;
+        try { if (usesLift) commander.liftTCP?.StopCylinder(); } catch (Exception e) { failures.Add(e.Message); }
         try { await arm; } catch (Exception e) { failures.Add(e.Message); }
         try { await chassis; } catch (Exception e) { failures.Add(e.Message); }
         if (tool != null) { try { var r = await tool; if (!r.Success) failures.Add(r.Error); } catch (Exception e) { failures.Add(e.Message); } }

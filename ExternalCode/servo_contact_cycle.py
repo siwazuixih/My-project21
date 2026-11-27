@@ -1,14 +1,17 @@
-"""V2 +X insertion / -X exit; Unity owns robot IO and one cycle owns contact."""
+"""V4 staged assembly; Unity owns robot IO and one cycle owns contact."""
 import threading
 import time
 import math
 import json
+import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unity_robot_client import UnityRobotClient
 import cr10af_hybrid_x as algorithm
 from cr10af_hybrid_x import HybridExit, PROFILE
-from cr10af_exit_optimized import run_exit
+from compliant_controller import run_exit
+from assembly_workflow import Workflow
+from contact_plan import resolve
 from contact_session import ContactSession
 
 
@@ -37,42 +40,29 @@ class ContactCycle:
         self.identity = {}
         self.settings = dict(toolNumber=1, insertionMm=20, withdrawalMm=20,
             contactSpeedMmS=1.2, contactStepMm=2, lateralLimitN=20,
-            forceLimitN=30, momentLimitNm=10, contactStageTimeoutSeconds=90,
+            forceLimitN=30, momentLimitNm=10, contactStageTimeoutSeconds=0,
             tightenTimeoutSeconds=60, beforeTightenSeconds=5, beforeExitSeconds=5)
-        self.settings.update(exitStageTimeoutSeconds=90, contactLateralTrigger=18,
+        self.settings.update(exitStageTimeoutSeconds=0, contactLateralTrigger=18,
             contactLateralClear=12, contactLateralSlow=12, positiveXInsertionConfirmed=False)
         self.configuration_id = ''
+        self.effective_settings = None
+        self.entry_prepared = False
+        self.confirmation = None
+        self.confirmed_event = threading.Event()
+        self.assembly = None
+        self.continuation = False
+        self.motion_started = False
 
     def configure(self, values):
-        limits = dict(toolNumber=(0, 50), insertionMm=(0, 100), withdrawalMm=(0, 100),
-            contactSpeedMmS=(0.1, 5), contactStepMm=(0.1, 5), lateralLimitN=(0.1, 30),
-            forceLimitN=(0.1, 30), momentLimitNm=(0.1, 10), contactStageTimeoutSeconds=(1, 600),
-            tightenTimeoutSeconds=(1, 300), beforeTightenSeconds=(0, 60), beforeExitSeconds=(0, 60))
-        limits.update(exitStageTimeoutSeconds=(1, 600), contactLateralTrigger=(0.01, 30),
-                      contactLateralClear=(0, 30), contactLateralSlow=(0, 30))
-        updated = {}
-        direction_confirmed = values.get('positiveXInsertionConfirmed', False)
-        if not isinstance(direction_confirmed, bool):
-            raise ValueError('positiveXInsertionConfirmed must be boolean')
-        updated['positiveXInsertionConfirmed'] = direction_confirmed
-        timing = values.get('originalContactTiming', False)
-        if not isinstance(timing, bool):
-            raise ValueError('originalContactTiming must be boolean')
-        updated['originalContactTiming'] = timing
-        for key, (low, high) in limits.items():
-            value = values.get(key)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
-                raise ValueError('Invalid contact setting: ' + key)
+        # Configuration is editable; validate ranges only for the selected action at start.
+        # A bad exit budget must not prevent configuring/running an insertion.
+        updated = dict(self.settings)
+        updated.update({key: values[key] for key in self.settings if key in values})
+        for key in ('positiveXInsertionConfirmed', 'originalContactTiming'):
+            value = values.get(key, False)
+            if not isinstance(value, bool):
+                raise ValueError(key + ' must be boolean')
             updated[key] = value
-        if int(updated['toolNumber']) != updated['toolNumber']:
-            raise ValueError('toolNumber must be integer')
-        updated['toolNumber'] = int(updated['toolNumber'])
-        if updated['lateralLimitN'] > updated['forceLimitN']:
-            raise ValueError('lateralLimitN exceeds forceLimitN')
-        if not (updated['contactLateralClear'] < updated['contactLateralTrigger'] < min(26, updated['lateralLimitN'])) or updated['contactLateralSlow'] > updated['contactLateralTrigger']:
-            raise ValueError('Require clear < search trigger < lateral hard limit; slow <= trigger')
-        # V2 caps effective segments by speed*0.25s; the uncapped requested
-        # step/speed ratio no longer describes the duration sent to the gateway.
         configuration_id = values.get('configuration_id', '')
         if not isinstance(configuration_id, str) or not configuration_id or len(configuration_id) > 80:
             raise ValueError('Missing configuration id')
@@ -89,7 +79,7 @@ class ContactCycle:
             return dict(cycle_active=self.active, cycle_phase=self.phase,
                         cycle_result=self.result, cycle_error=self.error,
                         cycle_id=self.run_id, cycle_simulated=self.simulated,
-                        configuration_id=self.configuration_id, contact_api_version=5,
+                        configuration_id=self.configuration_id, contact_api_version=6,
                         contact_profile=PROFILE, exit_optimization_supported=True,
                         positive_x_insertion=self.settings['positiveXInsertionConfirmed'],
                         tool_stop_confirmation_supported=True,
@@ -98,15 +88,20 @@ class ContactCycle:
                         cycle_first_error=self.first_error, cycle_failure_json=self.failure_detail,
                         cycle_cleanup_errors='; '.join(self.cleanup_errors), cycle_workflow=self.workflow,
                         original_contact_timing=self.settings.get('originalContactTiming', False),
-                        contact_session_supported=True, **self.contact_state())
+                        contact_session_supported=True, assembly_workflow_supported=True,
+                        cycle_confirmation_json=json.dumps(self.confirmation, ensure_ascii=False) if self.confirmation else '',
+                        **self.contact_state())
 
     def contact_state(self):
         if self.isolation_only:
             return dict(contact_session_blocked=False, contact_session_json='', contact_session_path='isolated-no-real-state')
-        return self.session.snapshot()
+        state = self.session.snapshot()
+        try: state['contact_session_resumable'] = self.session.can_continue(self.identity or None)
+        except Exception: state['contact_session_resumable'] = False
+        return state
 
-    def start(self, simulated=True, workflow='full'):
-        if workflow not in ('full', 'insert', 'withdraw'):
+    def start(self, simulated=True, workflow='full', entry_prepared=False):
+        if workflow not in ('full', 'insert', 'withdraw', 'unload'):
             raise ValueError('Invalid cycle workflow')
         with self.lock:
             if self.active:
@@ -117,14 +112,25 @@ class ContactCycle:
                 raise RuntimeError('Real cycle requires confirmed field configuration')
             if not simulated and not self.settings['positiveXInsertionConfirmed']:
                 raise RuntimeError('Confirm NEW direction: +X insertion / -X withdrawal')
-            if not simulated:
-                self.validate_stage_budgets(workflow)  # before prepare/tool/socket/thread/state-file creation
+            effective = resolve(self.settings, workflow)
             if not simulated and self.session.snapshot()['contact_session_blocked']:
-                raise RuntimeError('contact_session_blocked: inspect contact and use explicit field recovery')
-            if not simulated and (any(v is None for v in self.identity.values()) or self.identity.get('feedbackPort') != 30004):
+                if workflow not in ('withdraw', 'unload') or not self.session.can_continue(self.identity):
+                    raise RuntimeError('contact_session_blocked: inspect contact and use explicit field recovery')
+                self.continuation = True
+            else:
+                self.continuation = False
+            if not isinstance(entry_prepared, bool): raise ValueError('entry_prepared must be boolean')
+            self.entry_prepared = entry_prepared
+            self.motion_started = False
+            self.effective_settings = effective
+            self.confirmation = None
+            self.confirmed_event.clear()
+            required_identity = ('robotIp', 'dashboardPort', 'feedbackPort', 'userNumber', 'toolNumber')
+            if workflow == 'full': required_identity += ('toolIp', 'toolPort')
+            if not simulated and (any(self.identity.get(k) is None for k in required_identity) or self.identity.get('feedbackPort') != 30004):
                 raise RuntimeError('Real contact requires complete confirmed robot/User/Tool identity and 30004')
             if not simulated and workflow == 'full' and self.prepare_tool:
-                self.prepare_tool()  # explicit new user cycle, never clear stop inside reset/start
+                self.prepare_tool(effective)  # only a selected, validated tightening action updates its deadline
             self.active = True
             self.phase, self.result, self.error = 'STARTING', '', ''
             self.first_error, self.failure_detail, self.cleanup_errors = '', '', []
@@ -137,18 +143,7 @@ class ContactCycle:
         threading.Thread(target=self._run, args=(simulated,), daemon=True).start()
 
     def validate_stage_budgets(self, workflow):
-        s = self.settings
-        stages = [('insertion', 'insertionMm', 'contactStageTimeoutSeconds', .4, 1),
-                  ('exit', 'withdrawalMm', 'exitStageTimeoutSeconds', .6, 90)]
-        for stage, distance, timeout, cap, minimum in stages:
-            if workflow == 'insert' and stage == 'exit' or workflow == 'withdraw' and stage == 'insertion':
-                continue
-            speed = min(cap, s['contactSpeedMmS'])
-            theoretical = s[distance] / speed
-            if s[timeout] < minimum or s[timeout] <= theoretical:
-                raise ValueError('V2 {} budget: {}mm at <={}mm/s requires >{:.1f}s and >={}s; {}={}s. '
-                                 'No motion dispatched; query/stop/search need additional time.'.format(
-                                     stage, s[distance], speed, theoretical, minimum, timeout, s[timeout]))
+        return resolve(self.settings, workflow)
 
     def stop(self, reason=None):
         if reason:
@@ -190,22 +185,26 @@ class ContactCycle:
                                        (f, self.settings['forceLimitN'], self.settings['momentLimitNm']))
             self.cancel.wait(0.1)
 
-    def _stage(self, client, direction, simulated):
-        s = self.settings
+    def _stage(self, client, direction, simulated, unload=False):
+        unload = unload or self.workflow == 'unload'
+        s = self.effective_settings or resolve(self.settings, 'unload' if unload else 'insert' if direction > 0 else 'withdraw')
         args = SimpleNamespace(execute=True, simulate=simulated, tool=s['toolNumber'],
-            direction=direction, distance_mm=s['insertionMm' if direction > 0 else 'withdrawalMm'], speed_mm_s=s['contactSpeedMmS'],
+            direction=direction, distance_mm=0 if unload else s['insertionMm' if direction > 0 else 'withdrawalMm'], speed_mm_s=s['contactSpeedMmS'],
             position_step_mm=s['contactStepMm'], min_position_step_mm=min(.2, s['contactStepMm']),
             control_period_s=1.5, min_servo_duration_s=.2,
             lateral_trigger_n=s['contactLateralTrigger'], lateral_clear_n=s['contactLateralClear'],
-            lateral_hard_n=min(26, s['lateralLimitN']), lateral_slow_n=s['contactLateralSlow'],
+            lateral_hard_n=min(26, s['lateralLimitN']), lateral_slow_n=min(6,s['contactLateralTrigger']*.5),
             lateral_slow_ratio=.75, lateral_filter_samples=5, lateral_filter_alpha=.35,
-            search_step_mm=.05, search_duration_s=.15, search_settle_s=.05, search_rounds=8,
+            search_step_mm=.025, search_duration_s=.25, search_settle_s=.05, search_rounds=12,
             max_search_attempts=3, search_improvement_n=.20, hard_force_n=s['forceLimitN'],
             hard_moment_nm=s['momentLimitNm'], max_runtime_s=s['contactStageTimeoutSeconds' if direction > 0 else 'exitStageTimeoutSeconds'],
-            original_contact_timing=s.get('originalContactTiming', False))
+            original_contact_timing=s.get('originalContactTiming', False), unload_only=unload,
+            compliance_profile=s['_profiles']['insert' if direction > 0 else 'exit'])
+        if unload: args.max_runtime_s = 60
         self._check()
-        client.begin_stage('INSERTING' if direction > 0 else 'EXITING', args.distance_mm)
+        client.begin_stage('INSERTING' if direction > 0 else 'UNLOADING' if unload else 'EXITING', args.distance_mm)
         checkpoint = None if simulated else self.session.update
+        self.motion_started = True
         result = run_exit(args, algorithm, client, self.cancel, checkpoint)
         with self.lock:
             self.stage_records.append(dict(stage=self.phase, **result))
@@ -296,6 +295,31 @@ class ContactCycle:
             (status.get('tool_connected'), status.get('feedback_age'), status.get('live_speed'),
              status.get('device_error'), json.dumps(status.get('tool_io', {}), ensure_ascii=True, allow_nan=False)))
 
+    def confirm(self, values):
+        with self.lock:
+            pending = self.confirmation
+            if (not self.active or self.cancel.is_set() or not pending or
+                    values.get('cycle_id') != self.run_id or
+                    values.get('confirmation_id') != pending['confirmation_id'] or
+                    values.get('event') != pending['event']):
+                raise RuntimeError('Confirmation expired or belongs to another cycle/stage')
+            self.confirmation = None
+            self.confirmed_event.set()
+
+    def _manual(self, event, text, client):
+        if self.simulated:
+            self._check()
+            return
+        self.confirmed_event.clear()
+        self._phase('WAIT_' + event.upper())
+        with self.lock:
+            self.confirmation = dict(cycle_id=self.run_id, confirmation_id=uuid.uuid4().hex,
+                                     event=event, text=text)
+        print('[ContactCycle][CONFIRMATION] ' + event + ' ' + text, flush=True)
+        while not self.confirmed_event.is_set():
+            self._wait(.1, client)  # lease/force/feedback still checked during human waiting
+        self._check()
+
     def _failure(self, exc):
         # Freeze the first cause before stop/release can cancel the outer Unity task.
         def clean(value):
@@ -332,14 +356,28 @@ class ContactCycle:
         outcome = ''
         try:
             if not simulated:
-                self.session.begin(self.identity, self.configuration_id, self.workflow)
+                if self.continuation:
+                    self.session.continue_exit(self.identity, self.configuration_id, self.workflow)
+                else:
+                    self.session.begin(self.identity, self.configuration_id, self.workflow)
+            self.assembly = Workflow(None if simulated else self.session.update)
             client = UnityRobotClient(simulate=simulated).open()
             if self.workflow != 'full':
-                self._phase('INSERTING' if self.workflow == 'insert' else 'EXITING')
+                if self.workflow == 'insert':
+                    self._manual('entry_prepared', '确认开口/齿位初对准、固定扳手状态及卡入位置已准备好（电批不转）', client)
+                else:
+                    self._manual('axial_path_clear', '确认电批已停、固定扳手已释放，沿工具-X的退出/泄力路径可用', client)
+                self._phase('INSERTING' if self.workflow == 'insert' else 'UNLOADING' if self.workflow == 'unload' else 'EXITING')
                 self._stage(client, 1.0 if self.workflow == 'insert' else -1.0, simulated)
+                if self.workflow == 'withdraw':
+                    self._manual('hex_disengaged', '确认批头已完全脱离六角螺母；行程完成本身不代表脱离', client)
                 with self.lock:
                     self.result = 'ROBOT_ONLY_DONE'
                 return
+            if not self.entry_prepared:
+                self._manual('entry_prepared', '确认开口/齿位初对准、固定扳手状态及卡入位置已准备好', client)
+            self.assembly.confirm('entry_prepared')
+            self.assembly.start('insert')
             self._phase('INSERTING')
             if not simulated:
                 self._check()
@@ -347,8 +385,12 @@ class ContactCycle:
                     self.hold_tool()
                 self._tool_stopped(client)
             self._stage(client, 1.0, simulated)
+            self.assembly.finish('insert', 'completed')
+            self._manual('seated', '确认工具已正确套接六角面，再继续拧紧', client)
+            self.assembly.confirm('seated')
             self._phase('BEFORE_TIGHTEN')
             self._wait(self.settings['beforeTightenSeconds'], client)
+            self.assembly.start('gui')
             self._phase('TIGHTENING')
             if simulated:
                 self._wait(2, client)
@@ -372,16 +414,33 @@ class ContactCycle:
                     self._wait(0.1, client)
                 else:
                     raise RuntimeError('Tightening result timeout')
-                if outcome not in ('OK', 'NG_SLIP', 'JAM'):
+                if outcome != 'OK':
                     raise RuntimeError('Tightening failed: ' + outcome)
                 self._phase('VERIFY_TOOL_STOP')
                 self._tool_stopped(client, tool_run)
+            self.assembly.finish('gui', 'OK')
+            self._manual('fixed_released', '确认固定扳手/夹持机构已释放，继续泄力', client)
+            self.assembly.confirm('fixed_released')
+            self.assembly.start('unload')
+            self._phase('UNLOADING')
+            self._stage(client, -1.0, simulated, unload=True)
+            self.assembly.finish('unload', 'completed')
+            self._manual('axial_path_clear', '确认沿工具-X轴向脱离螺母的路径可用，继续退出', client)
+            self.assembly.confirm('axial_path_clear')
             self._phase('BEFORE_EXIT')
             self._wait(self.settings['beforeExitSeconds'], client)
             if not simulated:
                 self._tool_stopped(client, tool_run)
+            self.assembly.start('exit')
             self._phase('EXITING')
             self._stage(client, -1.0, simulated)
+            self.assembly.finish('exit', 'completed')
+            self._manual('hex_disengaged', '确认工具已沿轴向完全脱离六角螺母', client)
+            self.assembly.confirm('hex_disengaged')
+            self._manual('opening_home', '确认脱离六角后，工具开口已按现场核定方式复位', client)
+            self.assembly.confirm('opening_home')
+            self._manual('tool_cleared', '确认已按现场验证路径完成避让，具备执行规划返程的条件', client)
+            self.assembly.confirm('tool_cleared')
             # A completed withdrawal must not turn NG into a successful assembly.
             with self.lock:
                 self.result = outcome
@@ -423,7 +482,17 @@ class ContactCycle:
                 self.result = 'CANCELLED'
             if not simulated and self.session.owner:
                 try:
-                    if not self.cancel.is_set() and not self.cleanup_errors and self.result in ('OK', 'NG_SLIP', 'JAM', 'ROBOT_ONLY_DONE') and self.workflow != 'insert':
+                    if not self.motion_started and not self.cleanup_errors:
+                        if self.continuation:
+                            # No new movement does not mean the previous successful insertion is free.
+                            self.session.update(force=True,status='awaiting_exit',phase=self.phase,
+                                                result=self.result,note='Continuation not started; prior contact still remains')
+                        else:
+                            self.session.complete()  # New cycle stopped before any contact motion was requested.
+                    elif not self.cancel.is_set() and not self.cleanup_errors and self.result == 'ROBOT_ONLY_DONE' and self.workflow in ('insert', 'unload'):
+                        self.session.update(force=True,status='awaiting_exit',phase=self.phase,result=self.result,
+                                            note='Successful stage; this service may continue only exit/unload after confirmation')
+                    elif not self.cancel.is_set() and not self.cleanup_errors and self.result in ('OK', 'ROBOT_ONLY_DONE') and self.workflow not in ('insert', 'unload'):
                         self.session.complete()  # Only after successful withdrawal AND checked stop/release.
                     else:
                         self.session.update(force=True, status='blocked', phase=self.phase,
@@ -435,4 +504,5 @@ class ContactCycle:
                     self.result = 'FAILED'
             with self.lock:
                 self.phase = 'DONE' if self.result in ('OK', 'SIMULATED_OK', 'ROBOT_ONLY_DONE') else 'FAILED'
+                self.confirmation = None
                 self.active = False

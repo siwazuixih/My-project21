@@ -29,6 +29,9 @@ public class StepDetailPanel : MonoBehaviour
     public Text DataStatusText;
     private RunRecord dataRecord;
     private bool exporting;
+    private Text stepCountText;
+
+    public void ConfigureView(Text stepCount) => stepCountText = stepCount;
     [Serializable] private sealed class DataManifest
     { public bool completed=false; public string schema="",runId="",status="",error=""; public long droppedRows=0; }
 
@@ -67,10 +70,13 @@ public class StepDetailPanel : MonoBehaviour
         }
         if (SpanText != null)
         {
-            SpanText.text = $"{record.DurationSeconds:F1} 秒 | {record.Source} | {record.Result}（完整说明见首行）";
+            SpanText.text = $"耗时 {record.DurationSeconds:F1} 秒  ·  {record.Source}  ·  {ManagementUiRules.ProjectStatus(true, record)}";
         }
 
-        AddStepItem(new RunStepRecord(0, "运行摘要") { Result = record.Result,
+        if (stepCountText != null) stepCountText.text = $"共 {record.Steps?.Count ?? 0} 个步骤 · 含运行摘要";
+        if (DataStatusText != null) DataStatusText.text = "正在读取数据档案状态…";
+
+        AddStepItem(new RunStepRecord(0, "运行摘要") { Result = ManagementUiRules.ProjectStatus(true, record),
             Detail = $"{record.ResultReason}\n{record.RealParamsSummary}\n报告目录：{record.ReportDirectory}\n数据目录：{record.DataDirectory}" }, 0);
 
         if (record.Steps != null)

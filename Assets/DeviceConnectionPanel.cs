@@ -15,6 +15,7 @@ public sealed partial class DeviceConnectionPanel : MonoBehaviour
     private LiftCylinderController lift;
     private ServoTighteningController servo;
     private Button entry;
+    private Button quickConnect, quickDisconnect;
     private bool visible, positioned, prepareConfirmed, relocationConfirmed, advanced;
     private Rect window;
     private Vector2 scroll;
@@ -68,16 +69,55 @@ public sealed partial class DeviceConnectionPanel : MonoBehaviour
         foreach (var label in entry.GetComponentsInChildren<TMP_Text>(true)) label.text = "设备连接";
         foreach (var label in entry.GetComponentsInChildren<Text>(true)) label.text = "设备连接";
         var rect = entry.GetComponent<RectTransform>();
-        if (rect != null) { rect.anchoredPosition = new Vector2(-264f, -12f); rect.sizeDelta = new Vector2(152f, 38f); }
-        foreach (string name in new[] { "ConnectBaseBtn", "DisconnectBtn", "PowerOnBtn", "EnableBtn", "ResetBaseBtn" })
+        if (rect != null) { rect.anchoredPosition = new Vector2(-448f, -12f); rect.sizeDelta = new Vector2(152f, 38f); }
+        // 复用原场景按钮，只替换运行实例的事件；快捷入口和窗口共用连接守卫。
+        quickConnect = ConfigureShortcut("ConnectBaseBtn", "连接", -320f);
+        quickDisconnect = ConfigureShortcut("DisconnectBtn", "断开", -228f);
+        if (quickConnect != null) quickConnect.onClick.AddListener(ConnectFromToolbar);
+        if (quickDisconnect != null) quickDisconnect.onClick.AddListener(DisconnectFromToolbar);
+        foreach (string name in new[] { "PowerOnBtn", "EnableBtn", "ResetBaseBtn" })
         {
             var old = ToolbarButton(name);
             if (old != null) old.gameObject.SetActive(false); // 只改本次运行实例，不编辑场景/持久化绑定。
         }
+        RefreshShortcutState();
+    }
+    private Button ConfigureShortcut(string name, string label, float x)
+    {
+        Button button = ToolbarButton(name);
+        if (button == null) { Debug.LogWarning("[设备连接] 未找到快捷按钮 " + name); return null; }
+        button.onClick = new Button.ButtonClickedEvent();
+        foreach (var text in button.GetComponentsInChildren<TMP_Text>(true)) text.text = label;
+        foreach (var text in button.GetComponentsInChildren<Text>(true)) text.text = label;
+        var rect = button.GetComponent<RectTransform>();
+        if (rect != null) { rect.anchoredPosition = new Vector2(x, -12f); rect.sizeDelta = new Vector2(80f, 38f); }
+        button.gameObject.SetActive(true);
+        return button;
+    }
+    private void ConnectFromToolbar()
+    {
+        if (simulation == null || !simulation.IsRealRunPage) return;
+        _ = ConnectAllAsync();
+        RefreshShortcutState();
+    }
+    private void DisconnectFromToolbar()
+    {
+        if (simulation == null || !simulation.IsRealRunPage) return;
+        DisconnectAll();
+        RefreshShortcutState();
+    }
+    private void RefreshShortcutState()
+    {
+        bool available = simulation != null && simulation.IsRealRunPage &&
+            ((robot != null && !bindingConflict[0]) || (chassis != null && !bindingConflict[1]) || lift != null);
+        if (quickConnect != null) quickConnect.interactable = available && !WorkflowBusy && !AnyConnecting;
+        // 连接中仍可取消；任务占用时DisconnectAll会转交原停止入口，不直接断线。
+        if (quickDisconnect != null) quickDisconnect.interactable = available;
     }
     private void Update()
     {
         RefreshAddressDisplays();
+        RefreshShortcutState();
         if (WorkflowBusy || AnyConnecting) prepareConfirmed = relocationConfirmed = false;
     }
     private void RefreshAddressDisplays()
@@ -284,5 +324,10 @@ public sealed partial class DeviceConnectionPanel : MonoBehaviour
         relocationConfirmed = false; chassis.ResetPosition();
         message = "已请求底盘自动重定位（非回原点），不等于定位成功；请检查现场定位状态。";
     }
-    private void OnDestroy() { if (entry != null) entry.onClick.RemoveListener(TogglePanel); }
+    private void OnDestroy()
+    {
+        if (entry != null) entry.onClick.RemoveListener(TogglePanel);
+        if (quickConnect != null) quickConnect.onClick.RemoveListener(ConnectFromToolbar);
+        if (quickDisconnect != null) quickDisconnect.onClick.RemoveListener(DisconnectFromToolbar);
+    }
 }
