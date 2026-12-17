@@ -23,6 +23,8 @@ namespace UnityEngine
 public partial class DobotController
 {
     public bool FieldWorkflowActive => false;
+    private bool IsDashboardConnected => tcpClient != null && tcpClient.Connected;
+    private double[] RequireFieldTrajectoryHold() => throw new InvalidOperationException("No field workflow in this harness");
     private bool OriginalContactTimingActive => false;
     private bool VendorContactTimingActive => false;
     private NetworkStream networkStream;

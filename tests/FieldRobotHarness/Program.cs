@@ -62,6 +62,23 @@ public partial class DobotController : IDisposable
     public bool ChangeToolDuringForce;
     public string ForcePayload = "0,0,0,0,0,0";
     public void SetToolForProbe(int tool) { lock(feedbackLock) actualTool=tool; }
+    public bool VisionKinematics, BadVisionFk;
+    public async Task<MechEyeMotionTarget> MakeVisionTarget(int tcp)
+    {
+        await Task.Delay(650);
+        var p = await ReadVisionPoseAsync(tcp, photograph: true);
+        var goal = (double[])p.tcp_pose.Clone();
+        goal[0] += 1;
+        return new MechEyeMotionTarget {pose=goal, flange=p.flange, tcp=p.tcp_pose, tcp_index=tcp,
+            command=p.command_id.ToString(), epoch=p.epoch, utc=DateTimeOffset.UtcNow.ToString("O"), user=p.user,
+            tool=p.tool, connection_generation=p.connection_generation, hold_generation=p.hold_generation};
+    }
+    public async Task VisionProbe()
+    {
+        var sample = await HandleRobotRequestAsync(algorithm, new RobotRequest { op="vision_pose" });
+        if (sample.simulated || sample.flange.Length != 6 || sample.tool4.Length != 6 || sample.sequence <= 0)
+            throw new Exception("Invalid vision pose snapshot");
+    }
     public Task ContactProbe(int tool=1, int user=0) => HandleRobotRequestAsync(algorithm, new RobotRequest {op="contact_probe", tool=tool, user=user});
     public void StartGatewayForSmoke(int port) { robotGatewayPort=port; OnEnable(); }
     public void EndGatewayForSmoke() { OnDisable(); }
@@ -102,6 +119,16 @@ public partial class DobotController : IDisposable
         BitConverter.GetBytes(stamp).CopyTo(b, 32);
         BitConverter.GetBytes(5UL).CopyTo(b, 24);
         return b;
+    }
+    public (bool ready, long generation) PhotoTest(byte[] packet)
+    {
+        ParseFeedbackPacket(packet);
+        return (PhotoWindowReady, photoGeneration);
+    }
+    public async Task<bool> ReadPhotoTest()
+    {
+        var state = await HandleRobotRequestAsync(algorithm, new RobotRequest { op="vision_photo_pose", tool=4 });
+        return state.strict_photo_hold;
     }
     public string ParseTest(byte[] b)
     {
@@ -180,6 +207,7 @@ public partial class DobotController : IDisposable
                     if (Arrive && (!DeferTrajectory || command.EndsWith("cp=0)"))) lock (feedbackLock)
                     {
                         actualJoints = command.Split('{')[1].Split('}')[0].Split(',').Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToArray();
+                        if (VisionKinematics) Array.Copy(actualJoints, actualToolPose, 6);
                         currentCommandId = WrongId ? id-1 : id;
                     }
                 }
@@ -193,6 +221,11 @@ public partial class DobotController : IDisposable
                         if(command.StartsWith("User")) actualUser=value; else actualTool=value;
                     }
                     if (EmptyFrameId) data="";
+                }
+                else if (VisionKinematics && (command.StartsWith("InverseKin(") || command.StartsWith("PositiveKin(")))
+                {
+                    data = string.Join(",", command.Substring(command.IndexOf('(')+1).Split(',').Take(6));
+                    if (BadVisionFk && command.StartsWith("PositiveKin(")) data="80,0,0,0,0,0";
                 }
                 else if (command.StartsWith("GetPose(")) data=Numbers(actualToolPose);
                 else if (command=="GetAngle()") data=Numbers(actualJoints);
@@ -340,6 +373,105 @@ class Program
             r.BeginFieldWorkflow(s);
             await Reject(()=>r.ProbeLatency("pose"),"latency probe cannot interfere with active workflow");
         }
+        using(var r=new DobotController())
+        {
+            await r.Open();
+            await r.VisionProbe();
+            Check(r.Commands.SequenceEqual(new[]{"GetPose(user=0,tool=0)","GetPose(user=0,tool=4)"}),
+                "Vision pose probe only reads flange and Tool 4");
+            r.Feed=false; await Task.Delay(300);
+            try { await r.VisionProbe(); throw new Exception("Accepted stale vision feedback"); }
+            catch (InvalidOperationException e)
+            { Check(e.Message.Contains("反馈时间") && e.Message.Contains("age_s="), "Vision rejection reports stale frame age"); }
+            Check(r.Commands.Count==2,"Rejected vision pose sends no robot command");
+        }
+        using (var r = new DobotController())
+        {
+            ulong stamp = 1000;
+            (bool ready, long generation) Feed(double angle, int ms, int mode=5, byte alarm=0, byte tool=4)
+            {
+                var packet = DobotController.Packet(stamp += (ulong)ms);
+                BitConverter.GetBytes(angle).CopyTo(packet,432);
+                BitConverter.GetBytes(.067851).CopyTo(packet,480);
+                BitConverter.GetBytes((ulong)mode).CopyTo(packet,24);
+                packet[1029]=alarm; packet[1013]=tool;
+                return r.PhotoTest(packet);
+            }
+            Check(!Feed(0,100).ready && !Feed(.00005,200).ready && !Feed(0,200).ready &&
+                  Feed(.00004,100).ready, "Photo envelope requires 500ms of new stable positions");
+            var stable=Feed(0,100);
+            var drift=Feed(.0011,100);
+            Check(!drift.ready && drift.generation!=stable.generation && !Feed(0,100).ready,"Slow drift and move-return invalidate photo burst");
+            Feed(0,200); Feed(0,200); Feed(0,100);
+            Check(!Feed(0,251).ready && !Feed(double.NaN,100).ready,"Photo envelope rejects gaps and invalid joint values");
+            Feed(0,200); Feed(0,200); Feed(0,200);
+            Check(!Feed(0,100,alarm:1).ready && !Feed(0,100,mode:7).ready,"Photo envelope rejects alarm and running mode");
+            Feed(0,100); Feed(0,200); Feed(0,200);
+            Check(Feed(0,100).ready && !Feed(0,100,tool:2).ready,"Photo envelope resets on TCP change");
+        }
+        using(var r=new DobotController())
+        {
+            await r.Open();
+            r.SetNoisySpeed();
+            try { await r.VisionProbe(); throw new Exception("Accepted noisy vision feedback"); }
+            catch (InvalidOperationException e)
+            { Check(e.Message.Contains("J1") && e.Message.Contains("0.067851") && e.Message.Contains("collision=0"),
+                "Vision rejection identifies joint and measured speed from the rejected sample"); }
+            Check(r.Commands.Count==0,"Rejected vision speed issues no dashboard command");
+            await Task.Delay(650);
+            Check(!await r.ReadPhotoTest() && r.Commands.SequenceEqual(new[]{"GetPose(user=0,tool=0)","GetPose(user=0,tool=4)"}),
+                "Noisy stationary photo reads only two poses and lacks strict permission");
+            r.ConfigureAlignmentHoldSpeed(.1);
+            Check(await r.ReadPhotoTest(), "Configured visual limit accepts stationary noisy feedback");
+            var cfg = Settings();
+            cfg.mecheye.alignmentHoldSpeedDegS = .1;
+            cfg.mecheye.calibratedTcpConfirmed = true;
+            cfg.mecheye.maxTravelMm = 2; cfg.mecheye.maxRotationDeg = 2;
+            var captured = await r.MakeVisionTarget(4);
+            r.ValidateMechEyeCapture(captured, cfg);
+            Check(true, "Pre-motion capture validation uses the configured threshold");
+            await Reject(()=>r.VisionProbe(), "Legacy hold still enforces original speed");
+            await Reject(()=>{ r.MechEyeContactHold(); return Task.CompletedTask; }, "V4 handover keeps original speed");
+            await Reject(()=>{ r.ConfigureAlignmentHoldSpeed(double.NaN); return Task.CompletedTask; }, "Invalid alignment limit rejected");
+            r.ConfigureAlignmentHoldSpeed(.02);
+            Check(!await r.ReadPhotoTest(), "Lower visual limit rejects same speed");
+            r.ConfigureAlignmentHoldSpeed(.1);
+            await Reject(()=>{ r.ValidateMechEyeCapture(captured,cfg); return Task.CompletedTask; },
+                "Changing the threshold invalidates an earlier target even after restoring its value");
+        }
+        using(var r=new DobotController { VisionKinematics=true })
+        {
+            await r.Open();
+            var config=Settings();
+            config.userNumber=2;
+            var o=config.mecheye;
+            o.wrenchTool=3; o.maxTravelMm=2; o.maxRotationDeg=2;
+            var target=await r.MakeVisionTarget(o.wrenchTool);
+            await Reject(()=>{r.ValidateMechEyeCapture(target,config);return Task.CompletedTask;}, "Vision TCP requires calibration confirmation");
+            o.calibratedTcpConfirmed=true;
+            o.maxTravelMm=.5f;
+            await Reject(()=>{r.ValidateMechEyeCapture(target,config);return Task.CompletedTask;}, "Vision target outside travel limit");
+            o.maxTravelMm=2;
+            target.utc=DateTimeOffset.UtcNow.AddMinutes(-10).ToString("O");
+            await Reject(()=>{r.ValidateMechEyeCapture(target,config);return Task.CompletedTask;}, "Expired vision capture rejected");
+            target.utc=DateTimeOffset.UtcNow.ToString("O");
+            r.ValidateMechEyeCapture(target,config);
+            r.BeginFieldWorkflow(config);
+            await r.ConfirmFieldIdleAsync(CancellationToken.None);
+            r.BadVisionFk=true;
+            await Reject(()=>r.MoveMechEyeTargetAsync(target,config,CancellationToken.None), "Vision inconsistent IK/FK refused before motion");
+            Check(!r.Commands.Any(c=>c.StartsWith("MovJ")), "Vision rejected cases send zero joint moves");
+            r.BadVisionFk=false;
+            await r.MoveMechEyeTargetAsync(target,config,CancellationToken.None);
+            Check(r.Commands.Any(c=>c.StartsWith("InverseKin") && c.Contains("user=0,tool=3")) &&
+                  r.Commands.Any(c=>c.StartsWith("InverseKin") && c.Contains("user=2,tool=3")) &&
+                  r.Commands.Count(c=>c.StartsWith("MovJ") && c.Contains("a=1"))==1,"Configured TCP reaches confirmed visual target with one bounded move");
+            var checkHold=r.MechEyeContactHold();
+            checkHold();
+            r.OverrideMotionId(500);
+            await Reject(()=>{checkHold();return Task.CompletedTask;}, "Motion after visual arrival blocks contact handoff");
+            await r.EndFieldWorkflowAsync();
+        }
         using(var r=new DobotController { ChangeToolDuringForce=true })
         {
             await r.Open(); r.SetToolForProbe(1);
@@ -394,6 +526,22 @@ class Program
             var unconfirmed = Settings(); unconfirmed.positiveXInsertionConfirmed=false;
             await r.Open(); r.BeginFieldWorkflow(unconfirmed);
             await Reject(()=>{ r.PermitFieldContact(true); return Task.CompletedTask; },"legacy configuration cannot silently authorize reversed contact direction");
+        }
+        using (var r = new DobotController())
+        {
+            await r.Open();
+            r.SetNoisySpeed();
+            await Reject(()=>r.StopFieldMotionAsync(), "ordinary Stop still rejects noisy speed");
+            await Reject(()=>r.StopFieldMotionAsync(0.05), "recovery rejects speed above its configured limit");
+            await r.StopFieldMotionAsync(0.10);
+            await r.EndFieldWorkflowAsync(0.10);
+            Check(r.Commands.All(c=>c=="Stop()"), "recovery at stable position only sends Stop");
+            r.Drift=true;
+            await Reject(()=>r.StopFieldMotionAsync(0.10), "recovery rejects continuous joint drift");
+            r.Drift=false; r.Feed=false;
+            await Reject(()=>r.EndFieldWorkflowAsync(0.10), "recovery rejects cached samples");
+            await Reject(()=>r.StopFieldMotionAsync(double.NaN), "invalid recovery threshold rejected");
+            await Reject(()=>r.StopFieldMotionAsync(0.16), "above-range recovery threshold rejected");
         }
         foreach(var pair in new[]{("speed","J3_speed"),("nan","J1_speed"),("age","feedback_age"),("mode","mode_not_5"),("error","robot_error"),("collision","collision"),("frame","no_new_frame")})
         {

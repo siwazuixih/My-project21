@@ -1,0 +1,37 @@
+{
+  "purpose": "Public native CATIA import evaluation; not runtime assets",
+  "samples": [
+    {
+      "name": "plate.CATPart",
+      "url": "https://raw.githubusercontent.com/sheetd/BatchProcess/master/SampleFiles/Models%20to%20Process/SS_PL_8x6x0.5_B.CATPart",
+      "bytes": 70639,
+      "sha256": "0842c3edff06f47f4f61f908430928f48e8a2deb56d2fce8076a207cd9f5aff1",
+      "header_hex": "56355f43465632000000e1730000327c",
+      "stored_name": "SS_PL_8x6x0.5_B.CATPart"
+    },
+    {
+      "name": "nist_ftc07.CATPart",
+      "url": "https://raw.githubusercontent.com/cadmpeg/cadmpeg/v0.6.12/corpus/nist-pmi/catia/nist_ftc_07_asme1_rd_ct5290_ra.CATPart",
+      "bytes": 1524108,
+      "sha256": "ee49a27b5f3ad414eb088d94375b1f324ec91124a31ffc361af6f50cbc2492a4",
+      "header_hex": "56355f434656320000170c720000351a",
+      "stored_name": "nist_ftc_07_asme1_rd_ct5290_ra.CATPart"
+    },
+    {
+      "name": "nist_ftc07_reference.stp",
+      "url": "https://raw.githubusercontent.com/cadmpeg/cadmpeg/v0.6.12/corpus/nist-pmi/step/nist_ftc_07_asme1_ap242-e2.stp",
+      "bytes": 1478375,
+      "sha256": "aa8115c12e12a99cc439477cbfd222916f9ec629fbb3c9002b18e0c264c9a892",
+      "header_hex": "49534f2d31303330332d32313b0d0a48",
+      "stored_name": "nist_ftc_07_asme1_ap242-e2.stp"
+    },
+    {
+      "name": "plate-LICENSE.txt",
+      "url": "https://raw.githubusercontent.com/sheetd/BatchProcess/master/LICENSE",
+      "bytes": 1070,
+      "sha256": "48beef67c57792d14c8282cbc0563f399c11bec4ba61409f0dc7b9a684fd4783",
+      "header_hex": "4d4954204c6963656e73650a0a436f70",
+      "stored_name": "BatchProcess-LICENSE.txt"
+    }
+  ]
+}

@@ -12,10 +12,15 @@ public sealed class ExternalRuntimeBuildPostprocessor :
 
     public void OnPostprocessBuild(BuildReport report)
     {
+        if (report.summary.platform == BuildTarget.StandaloneWindows64)
+        {
+            CopyMechEyeReplay(Directory.GetParent(Application.dataPath).FullName,
+                Path.GetDirectoryName(report.summary.outputPath));
+        }
         if (report.summary.platform != BuildTarget.StandaloneLinux64)
         {
             Debug.LogWarning(
-                "[Build] External Python runtime files are only prepared "
+                "[Build] RealSense and tightening runtime files are only prepared "
                 + "for Linux standalone builds."
             );
             return;
@@ -70,6 +75,11 @@ public sealed class ExternalRuntimeBuildPostprocessor :
         if (!File.Exists(contactProfile)) throw new BuildFailedException("缺少V4 compliance_config.json");
         File.Copy(contactProfile, Path.Combine(targetExternalDirectory, "compliance_config.json"), true);
 
+        Debug.Log("[Build] Linux 现场版复用已有梅卡曼德资源，新视觉适配脚本已复制。");
+        string visionGuide = Path.Combine(projectRoot, "梅卡曼德现场联调操作.md");
+        if (File.Exists(visionGuide))
+            File.Copy(visionGuide, Path.Combine(buildRoot, Path.GetFileName(visionGuide)), true);
+
         int copiedModelCount = CopyOptionalVisionModels(
             sourceExternalDirectory,
             targetExternalDirectory
@@ -112,6 +122,53 @@ public sealed class ExternalRuntimeBuildPostprocessor :
             + " 个视觉模型文件和中文曲线字体到: "
             + buildRoot
         );
+    }
+
+    private static void CopyMechEyeReplay(string project, string build)
+    {
+        string external = Path.Combine(project, "ExternalCode");
+        string output = Path.Combine(build, "ExternalCode");
+        string relative = Path.Combine("TCP-IP-Python-V4-feature-v4-optimization", "梅卡曼德");
+        string source = Path.Combine(external, relative);
+        if (!Directory.Exists(source))
+        {
+            Debug.LogWarning("[Build] 缺少梅卡曼德交付目录，离线回放资源未打包。");
+            return;
+        }
+        string destination = Path.Combine(output, relative);
+        Directory.CreateDirectory(destination);
+        CopyReplayFile(Path.Combine(external, "mecheye_replay_server.py"),
+            Path.Combine(output, "mecheye_replay_server.py"));
+        CopyReplayFile(Path.Combine(external, "mecheye_live_measurement.py"),
+            Path.Combine(output, "mecheye_live_measurement.py"));
+        foreach (string name in new[] { "handeye_mecheye_camera_to_flange_m.json", "mecheye_camera.py", "object_detector.py",
+            "detect_object_pose_mecheye_live_standalone.py", "best.pt" })
+            CopyReplayFile(Path.Combine(source, name), Path.Combine(destination, name));
+        for (int sample = 1; sample <= 5; sample++)
+        {
+            string group = Path.Combine("1", sample.ToString());
+            string sampleOutput = Path.Combine(destination, group);
+            Directory.CreateDirectory(sampleOutput);
+            foreach (string file in Directory.GetFiles(Path.Combine(source, group)))
+            {
+                string name = Path.GetFileName(file);
+                if (name.StartsWith("rgb_image_right_")) continue;
+                if (name.StartsWith("rgb_image_") || name.StartsWith("depth_image_") || name.StartsWith("point_cloud_"))
+                    CopyReplayFile(file, Path.Combine(sampleOutput, name));
+            }
+        }
+    }
+
+    private static void CopyReplayFile(string source, string destination)
+    {
+        // The supplied model is read-only. A subsequent build must be able to replace its staged copy.
+        if (File.Exists(destination))
+        {
+            var attributes = File.GetAttributes(destination);
+            if ((attributes & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(destination, attributes & ~FileAttributes.ReadOnly);
+        }
+        File.Copy(source, destination, true);
     }
 
     private static int CopyOptionalVisionModels(

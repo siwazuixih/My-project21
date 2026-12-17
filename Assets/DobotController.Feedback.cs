@@ -17,7 +17,63 @@ public partial class DobotController
     }
     // Counters are lifetime totals for this controller instance; snapshots include connection generation.
     private long receivedPackets, acceptedPackets, badHeaders, oldTimestamps, delayedPackets, backlogPackets, feedbackGeneration;
+    // A measurement bracket must also notice a move-and-return or a gap between its two GetPose reads.
+    private long visionHoldGeneration, alignmentHoldGeneration;
+    private double alignmentHoldSpeed = .01;
+
+    public void ConfigureAlignmentHoldSpeed(double limit)
+    {
+        if (!(limit > 0 && limit <= 1)) throw new ArgumentOutOfRangeException(nameof(limit));
+        lock (feedbackLock)
+        {
+            if (limit == alignmentHoldSpeed) return;
+            alignmentHoldSpeed = limit;
+            alignmentHoldGeneration++;
+        }
+    }
+    // One continuous position envelope for read-only photography, including the whole burst.
+    private readonly double[] photoLow = new double[6], photoHigh = new double[6];
+    private long photoGeneration;
+    private int photoSamples, photoMode, photoUser, photoTool;
+    private ulong photoStartMs, photoLastMs, photoCommand;
+    private long photoConnection;
     private double lastPacketUnixSeconds;
+
+    private void ResetPhotoWindow()
+    {
+        photoSamples = 0;
+        photoGeneration++;
+    }
+
+    private bool PhotoWindowReady => photoSamples >= 3 && photoLastMs - photoStartMs >= 500;
+
+    private void ObservePhotoFeedback(double received)
+    {
+        if ((currentRobotMode != 4 && currentRobotMode != 5) || robotError != 0 || robotCollision != 0 ||
+            Array.Exists(actualJoints, v => !Finite(v)) || Array.Exists(protocolJointSpeeds, v => !Finite(v)))
+        { ResetPhotoWindow(); return; }
+        bool restart = photoSamples == 0 || photoConnection != feedbackGeneration || photoCommand != currentCommandId ||
+            photoMode != currentRobotMode || photoUser != actualUser || photoTool != actualTool ||
+            received - lastFeedbackUnixSeconds > .25 || received < lastFeedbackUnixSeconds ||
+            robotTimestamp <= photoLastMs || robotTimestamp - photoLastMs > 250;
+        for (int i = 0; !restart && i < 6; i++)
+            restart = Math.Max(photoHigh[i], actualJoints[i]) - Math.Min(photoLow[i], actualJoints[i]) > .001;
+        if (restart)
+        {
+            ResetPhotoWindow();
+            photoStartMs = robotTimestamp;
+            photoCommand = currentCommandId; photoConnection = feedbackGeneration;
+            photoMode = currentRobotMode; photoUser = actualUser; photoTool = actualTool;
+            Array.Copy(actualJoints, photoLow, 6); Array.Copy(actualJoints, photoHigh, 6);
+        }
+        for (int i = 0; i < 6; i++)
+        {
+            photoLow[i] = Math.Min(photoLow[i], actualJoints[i]);
+            photoHigh[i] = Math.Max(photoHigh[i], actualJoints[i]);
+        }
+        if (photoSamples < 3) photoSamples++;
+        photoLastMs = robotTimestamp;
+    }
     private string feedbackReadError = "none";
     private string feedbackEndpoint = "not_connected";
 
@@ -43,13 +99,13 @@ public partial class DobotController
         lock (feedbackLock)
         {
             if (BitConverter.ToUInt16(packet, 0) != 1440 || BitConverter.ToUInt64(packet, 48) != 0x123456789ABCDEFUL)
-            { badHeaders++; return; }
+            { badHeaders++; ResetPhotoWindow(); return; }
             ulong timestamp = BitConverter.ToUInt64(packet, 32);
-            if (protocolFeedbackSequence > 0 && timestamp <= robotTimestamp) { oldTimestamps++; return; }
+            if (protocolFeedbackSequence > 0 && timestamp <= robotTimestamp) { oldTimestamps++; ResetPhotoWindow(); return; }
             double offset = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency - timestamp / 1000.0;
             feedbackClockOffset = Math.Min(feedbackClockOffset, offset);
             // Existing protection unchanged. Counters reveal received-but-rejected data.
-            if (offset - feedbackClockOffset > 0.25) { delayedPackets++; lastFeedbackUnixSeconds = 0; return; }
+            if (offset - feedbackClockOffset > 0.25) { delayedPackets++; ResetPhotoWindow(); lastFeedbackUnixSeconds = 0; return; }
             acceptedPackets++;
             robotTimestamp = timestamp;
             protocolFeedbackSequence++;
@@ -70,7 +126,16 @@ public partial class DobotController
                 protocolJointSpeeds[i] = actualJointSpeeds[i];
             }
             feedbackSequence++;
-            lastFeedbackUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+            double received = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+            bool interrupted = received - lastFeedbackUnixSeconds > .25 || received < lastFeedbackUnixSeconds ||
+                (currentRobotMode != 4 && currentRobotMode != 5) || robotError != 0 || robotCollision != 0;
+            double peakSpeed = 0;
+            foreach (double speed in protocolJointSpeeds)
+                peakSpeed = Math.Max(peakSpeed, Math.Abs(speed));
+            if (interrupted || !(peakSpeed <= .01)) visionHoldGeneration++;
+            if (interrupted || !(peakSpeed <= alignmentHoldSpeed)) alignmentHoldGeneration++;
+            ObservePhotoFeedback(received);
+            lastFeedbackUnixSeconds = received;
         }
     }
 }

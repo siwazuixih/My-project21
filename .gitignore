@@ -34,3 +34,6 @@ Assets/机舱.fbx.meta
 Data/
 Files/
 *.blob
+
+ExternalCode/.mecheye-live-env/
+ExternalCode/MechEye-runtime-linux-x86_64.tar.gz

@@ -37,17 +37,15 @@ public class JointEdit : ModelImport
     /// <summary>未上传模型时的占位提示</summary>
     public GameObject EmptyHint;
 
-    /// <summary>接头只允许导入 glb（当前加载器基于 glTFast，仅支持 glTF/GLB）</summary>
-    protected override string ModelFileFilter =>
-        "glb模型(*.glb)\0*.glb\0所有文件(*.*)\0*.*\0\0";
+    /// <summary>STEP按需转换为GLB，接头保存仍使用现有GLB链路。</summary>
+    protected override string ModelFileFilter => CadModelConverter.ManagementFileFilter;
 
-    /// <summary>接头模型仅支持 glb，不限文件大小</summary>
+    /// <summary>接头支持GLB与STP/STEP，不限文件大小。</summary>
     protected override bool ValidateImportFile(string filePath, out string error)
     {
-        string extension = Path.GetExtension(filePath);
-        if (!string.Equals(extension, ".glb", StringComparison.OrdinalIgnoreCase))
+        if (!CadModelConverter.IsManagementModel(filePath))
         {
-            error = "接头模型仅支持 glb 格式";
+            error = "接头模型支持 GLB、STP、STEP 格式";
             return false;
         }
 
@@ -143,6 +141,7 @@ public class JointEdit : ModelImport
     /// </summary>
     private void UpdateModelStateUI()
     {
+        UpdateManagementFormatHint();
         UpdateTitle();
 
         string savedPath = Joint?.Glb != null ? Joint.Glb.FilePath : null;
@@ -171,7 +170,7 @@ public class JointEdit : ModelImport
         if (!string.IsNullOrEmpty(modelFilePath) && !IsSameFile(modelFilePath, savedPath))
         {
             // 刚选择的本地文件，名字本身就是原始名
-            fileName = Path.GetFileName(modelFilePath);
+            fileName = modelSourceFileName ?? Path.GetFileName(modelFilePath);
         }
         else if (Joint?.Glb != null)
         {
@@ -532,7 +531,7 @@ public class JointEdit : ModelImport
                 string relativePath = PathTool.GetRelativePathFromExecutableDir(targetPath);
                 Joint.Glb.FilePath = relativePath;
                 // 记录导入时的原始文件名（不含复制时追加的时间戳）
-                Joint.Glb.FileName = System.IO.Path.GetFileName(physicalModelPath);
+                Joint.Glb.FileName = modelSourceFileName ?? Path.GetFileName(physicalModelPath);
 
                 // 同步当前模型路径，避免下一次保存重复复制
                 modelFilePath = targetPath;

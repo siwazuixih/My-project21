@@ -23,6 +23,7 @@ public sealed class VisionImageReceiver : MonoBehaviour
     [SerializeField, Range(0.05f, 2f)] private float refreshIntervalSeconds = 0.05f;
     [SerializeField, Range(1f, 10f)] private float requestTimeoutSeconds = 3f;
 
+    private MechEyeReplayPanel replayPanel;
     private Process serverProcess;
     private Coroutine bindCoroutine;
     private Coroutine streamCoroutine;
@@ -88,6 +89,7 @@ public sealed class VisionImageReceiver : MonoBehaviour
 
     private void BeginBinding(UnityScene scene)
     {
+        CloseReplay();
         StopVideo();
         CloseVideoPopup();
         targetImage = null;
@@ -111,8 +113,14 @@ public sealed class VisionImageReceiver : MonoBehaviour
 
         while (Time.realtimeSinceStartup < deadline)
         {
-            if (TryBindReservedVideoArea(scene))
+            if (targetImage != null || TryBindReservedVideoArea(scene))
             {
+                // The runtime console can create its toolbar after this receiver binds the video area.
+                if (FindSceneObject(scene, LogToggleButtonName) == null)
+                {
+                    yield return new WaitForSecondsRealtime(0.25f);
+                    continue;
+                }
                 CreateVideoToggleButton(scene);
                 UpdateVideoButtonVisibility();
                 bindCoroutine = null;
@@ -613,8 +621,8 @@ public sealed class VisionImageReceiver : MonoBehaviour
             }
 
             videoToggleButton.targetGraphic = videoToggleButtonBackground;
-            videoToggleButton.onClick.RemoveListener(ToggleVideo);
-            videoToggleButton.onClick.AddListener(ToggleVideo);
+            videoToggleButton.onClick.RemoveListener(OpenVisionSources);
+            videoToggleButton.onClick.AddListener(OpenVisionSources);
             videoToggleButton.transform.SetAsLastSibling();
         }
 
@@ -679,15 +687,35 @@ public sealed class VisionImageReceiver : MonoBehaviour
         }
 
         bool realUiVisible = statusRealObject.activeInHierarchy;
-        if (videoToggleButton.gameObject.activeSelf != realUiVisible)
-        {
-            videoToggleButton.gameObject.SetActive(realUiVisible);
-        }
+        if (!realUiVisible && replayPanel != null && replayPanel.OpenedInRealMode) CloseReplay();
+        if (!videoToggleButton.gameObject.activeSelf) videoToggleButton.gameObject.SetActive(true);
 
         if (!realUiVisible && videoEnabled)
         {
             StopVideo();
         }
+    }
+
+    private void OpenVisionSources()
+    {
+        if (videoEnabled) { StopVideo(); return; }
+        if (replayPanel != null || videoToggleButton == null) return;
+        Canvas canvas = videoToggleButton.GetComponentInParent<Canvas>().rootCanvas;
+        var panel = new GameObject("VisionSourcePanel", typeof(RectTransform), typeof(Image));
+        panel.transform.SetParent(canvas.transform, false);
+        replayPanel = panel.AddComponent<MechEyeReplayPanel>();
+        var runPage = FindObjectOfType<Simulation>();
+        replayPanel.SetRobotGateway(runPage != null ? runPage.Dobot : null);
+        replayPanel.Open(FindMicrosoftYaHeiFont(), runPage != null ? runPage.MissionController : FindObjectOfType<MissionController>(),
+            statusRealObject != null && statusRealObject.activeInHierarchy, StartVideo, CloseReplay);
+    }
+
+    private void CloseReplay()
+    {
+        if (replayPanel == null) return;
+        replayPanel.gameObject.SetActive(false);
+        Destroy(replayPanel.gameObject);
+        replayPanel = null;
     }
 
     public void ToggleVideo()
@@ -773,7 +801,7 @@ public sealed class VisionImageReceiver : MonoBehaviour
     {
         if (videoToggleButtonText != null)
         {
-            videoToggleButtonText.text = enabled ? "关闭相机预览" : "开启相机预览";
+            videoToggleButtonText.text = enabled ? "关闭相机预览" : "视觉预览";
         }
 
         if (videoToggleButtonBackground != null)
@@ -1014,6 +1042,7 @@ public sealed class VisionImageReceiver : MonoBehaviour
         }
 
         shuttingDown = true;
+        CloseReplay();
         StopVideo();
     }
 

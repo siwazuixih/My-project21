@@ -261,7 +261,7 @@ public static class FileDialogUtility
         string[] filterParts = filter.Split(new[] { "\0" }, StringSplitOptions.RemoveEmptyEntries);
         if (filterParts.Length >= 2)
         {
-            return $"{filterParts[1]}|{filterParts[0].Split('(')[0].Trim()}";
+            return $"{filterParts[1].Replace(";", " ")}|{filterParts[0].Split('(')[0].Trim()}";
         }
         return "*.*|所有文件";
     }

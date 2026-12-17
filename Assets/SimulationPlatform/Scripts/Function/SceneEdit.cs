@@ -34,17 +34,15 @@ public class SceneEdit : ModelImport
     /// <summary>未上传模型时的占位提示</summary>
     public GameObject EmptyHint;
 
-    /// <summary>场景只允许导入 glb</summary>
-    protected override string ModelFileFilter =>
-        "glb模型(*.glb)\0*.glb\0所有文件(*.*)\0*.*\0\0";
+    /// <summary>STEP按需转换为GLB，场景保存仍使用现有GLB链路。</summary>
+    protected override string ModelFileFilter => CadModelConverter.ManagementFileFilter;
 
-    /// <summary>场景模型仅支持 glb，不限文件大小</summary>
+    /// <summary>场景支持GLB与STP/STEP，不限文件大小。</summary>
     protected override bool ValidateImportFile(string filePath, out string error)
     {
-        string extension = Path.GetExtension(filePath);
-        if (!string.Equals(extension, ".glb", StringComparison.OrdinalIgnoreCase))
+        if (!CadModelConverter.IsManagementModel(filePath))
         {
-            error = "场景模型仅支持 glb 格式";
+            error = "场景模型支持 GLB、STP、STEP 格式";
             return false;
         }
 
@@ -211,6 +209,7 @@ public class SceneEdit : ModelImport
     /// </summary>
     private void UpdateModelStateUI()
     {
+        UpdateManagementFormatHint();
         UpdateTitle();
 
         string savedPath = Scene?.Glb != null ? Scene.Glb.FilePath : null;
@@ -239,7 +238,7 @@ public class SceneEdit : ModelImport
         if (!string.IsNullOrEmpty(modelFilePath) && !IsSameFile(modelFilePath, savedPath))
         {
             // 刚选择的本地文件，名字本身就是原始名
-            fileName = Path.GetFileName(modelFilePath);
+            fileName = modelSourceFileName ?? Path.GetFileName(modelFilePath);
         }
         else if (Scene?.Glb != null)
         {
@@ -631,7 +630,7 @@ public class SceneEdit : ModelImport
                 Scene.Glb.FilePath = relativePath;
 
                 // 记录导入时的原始文件名（不含复制时追加的时间戳）
-                Scene.Glb.FileName = Path.GetFileName(physicalModelPath);
+                Scene.Glb.FileName = modelSourceFileName ?? Path.GetFileName(physicalModelPath);
 
                 // 后续碰撞网格必须保存在已复制的场景模型旁边。同步当前模型路径，
                 // 也能避免下一次保存时把同一个模型再次判定为“重新导入”。

@@ -57,7 +57,66 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         }
         catch (Exception e) { SetMessage("工序确认失败：" + e.Message); RequestStop(); }
     }
-    private enum RunMode { Vision, Contact, Single, Multiple, InsertOnly, WithdrawOnly, UnloadOnly, SemiSingle, SemiMultiple }
+    private TaskCompletionSource<MechEyeMotionTarget> visionGate;
+    private bool waitingForContactApproval, contactApproved;
+    private double[] visualCoarseJoints, visualAlignedJoints;
+    public MechEyeFieldOptions ReadVisionOptions() => ReadSettings(false).mecheye ?? new MechEyeFieldOptions();
+
+    public void StartMechEyeAlignment(MechEyeMotionTarget target, string capturedOptions, int targetNumber)
+    {
+        var gate = visionGate;
+        if (gate == null && (MotionLocked || connectionBusy || !confirmed))
+            throw new InvalidOperationException("请在现场联调面板勾选本次确认，并检查设备占用");
+        if (gate != null && (targetNumber != historyTargetNumber || cancellation == null || cancellation.IsCancellationRequested))
+            throw new InvalidOperationException($"流程正在等待目标 {historyTargetNumber}，请核对工艺目标");
+        var s = gate == null ? ReadSettings(true) : sessionSettings;
+        if (JsonUtility.ToJson(s.mecheye) != capturedOptions)
+            throw new InvalidOperationException("视觉参数已变更，请重开视觉窗口并重拍");
+        s.ValidateRobotMotion();
+        robot.ValidateMechEyeCapture(target, s);
+        visible = true;
+        if (gate != null)
+        {
+            if (!gate.TrySetResult(target)) throw new InvalidOperationException("该目标已提交");
+        }
+        else _ = RunAsync(RunMode.MechEye, target);
+    }
+
+    private async Task PlannedMechEyeAsync(FieldCommissioningSettings s, CancellationToken cancel)
+    {
+        visualCoarseJoints = (double[])robot.RequireFieldTrajectoryHold().Clone();
+        visualAlignedJoints = null;
+        var gate = new TaskCompletionSource<MechEyeMotionTarget>(TaskCreationOptions.RunContinuationsAsynchronously);
+        visionGate = gate;
+        visible = false;
+        SetMessage($"粗定位完成，打开视觉预览，拍摄并提交目标 {historyTargetNumber} 的扳手位姿");
+        try
+        {
+            while (!gate.Task.IsCompleted)
+            {
+                cancel.ThrowIfCancellationRequested();
+                robot.RequireFieldTrajectoryHold();
+                await Task.Delay(100, cancel);
+            }
+            var target = await gate.Task;
+            cancel.ThrowIfCancellationRequested();
+            SetMessage($"[VISION_CAPTURE] target={historyTargetNumber} session={target.session} record={target.record}");
+            robot.ValidateMechEyeCapture(target, s);
+            await robot.MoveMechEyeTargetAsync(target, s, cancel);
+            visualAlignedJoints = (double[])robot.RequireFieldTrajectoryHold().Clone();
+            var validateHold = robot.MechEyeContactHold();
+            contactApproved = false;
+            waitingForContactApproval = true;
+            visible = false;
+            SetMessage("视觉对位已到位。现场核对卡入起点、TCP、开口与路径后确认进入 V4");
+            while (!contactApproved) { validateHold(); await Task.Delay(100, cancel); }
+            cancel.ThrowIfCancellationRequested();
+            validateHold();
+        }
+        finally { visionGate = null; waitingForContactApproval = false; }
+    }
+
+    private enum RunMode { MechEye, Vision, Contact, Single, Multiple, InsertOnly, WithdrawOnly, UnloadOnly, SemiSingle, SemiMultiple }
 
     public Task StartSemiAutomaticAsync(bool singleTarget)
     {
@@ -65,7 +124,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         if (!confirmed)
         {
             visible = true;
-            SetMessage("请先核对现场参数并勾选本次安全确认，再点击开始运行。半自动模式不执行视觉。");
+            SetMessage("请先核对现场参数并勾选本次安全确认，再点击开始运行。视觉流程由 mecheye.useInPlannedRun 决定。");
             return Task.CompletedTask;
         }
         return RunAsync(singleTarget ? RunMode.SemiSingle : RunMode.SemiMultiple);
@@ -150,6 +209,13 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         if (GUI.Button(new Rect(10, 115, 150, 32), "现场联调 / 参数")) { visible = !visible; if (visible) chassisJogVisible = false; }
         DrawChassisJogEntry();
         if (SemiAutomaticActive || WaitingForChassisConfirmation) GUI.Box(new Rect(330, 115, Mathf.Max(100, Screen.width - 670), 32), message);
+        if (visionGate != null || waitingForContactApproval)
+        {
+            GUI.Box(new Rect(170, 115, Mathf.Max(220, Screen.width - 670), 32), message);
+            if (GUI.Button(new Rect(Screen.width-155, 115, 145, 32), "停止视觉流程")) RequestStop();
+            if (!visible && waitingForContactApproval && GUI.Button(new Rect(170, 150, 245, 32), "确认卡入起点并进入 V4"))
+                contactApproved = true;
+        }
         if (!visible)
         {
             if (WaitingForAssemblyConfirmation)
@@ -196,6 +262,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         }
         GUILayout.BeginHorizontal();
         if (GUILayout.Button("保存参数")) TryAction(() => { var s = ReadSettings(false); AtomicWrite(configPath, JsonUtility.ToJson(s, true)); SetMessage("参数已保存：" + configPath); });
+        if (GUILayout.Button("显示视觉参数")) TryAction(() => { configText = JsonUtility.ToJson(ReadSettings(false), true); confirmed = false; });
         if (GUILayout.Button("环境检查（无设备）")) _ = CheckEnvironmentFromUIAsync();
         if (GUILayout.Button("连接机械臂")) TryAction(() => ConnectDevices(false));
         if (GUILayout.Button("连接底盘/升降")) TryAction(() => ConnectDevices(true));
@@ -238,6 +305,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         }
         if (WaitingForChassisConfirmation && GUILayout.Button("确认底盘位置/朝向正确且已停稳，继续升降/机械臂（旧模式）", GUILayout.Height(36))) ConfirmLegacyChassis();
         if (WaitingForContinue && GUILayout.Button("确认已对位且开口/齿位/固定扳手已准备好，开始V4装配", GUILayout.Height(36))) ContinueSemiAutomatic();
+        if (waitingForContactApproval && GUILayout.Button("确认卡入起点并进入 V4")) contactApproved = true;
         if (GUILayout.Button("停止本次流程（非硬件急停）", GUILayout.Height(36))) RequestStop();
         if (!Busy && robot != null && robot.FieldWorkflowActive && GUILayout.Button("重试停止确认并解除本机流程锁")) _ = RecoverAsync();
         GUILayout.Label("配置：" + configPath + "\n最近报告：" + (reportPath ?? "尚无") + "\n真实开始运行：粗定位末点确认→人工继续→拧紧→返程；每个目标重新确认。\n单目标选项开启只做一个目标；关闭则逐目标运行。离线验证仍使用全流程验证（模拟）。");
@@ -370,7 +438,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
             return "环境检查通过（未连接设备）。";
         }
     }
-    private async Task RunAsync(RunMode mode)
+    private async Task RunAsync(RunMode mode, MechEyeMotionTarget visualTarget = null)
     {
         if (MotionLocked || connectionBusy || !confirmed) return;
         historyId = null; monitorFailure = null; sessionSettings = null;
@@ -386,8 +454,9 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
             servo.ClearCycleFailure();
             sessionSettings = ReadSettings(true).Copy();
             var s = sessionSettings;
+            bool visionOnly = mode == RunMode.Vision || mode == RunMode.MechEye;
             bool robotOnly = mode == RunMode.InsertOnly || mode == RunMode.WithdrawOnly || mode == RunMode.UnloadOnly;
-            if (mode != RunMode.Vision)
+            if (!visionOnly)
             {
                 s.RequireContactDirection();
                 s = sessionSettings = s.ResolveContactBudgets(!robotOnly || mode == RunMode.InsertOnly, !robotOnly || mode == RunMode.WithdrawOnly);
@@ -398,8 +467,10 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
             var frozenTiming = semi ? commander.CaptureArmTrajectoryTiming() : null;
             List<List<TrajectoryTask>> plan = semi ? commander.SnapshotSemiAutomaticPlan(s, mode == RunMode.SemiMultiple) :
                 mode == RunMode.Single || mode == RunMode.Multiple ? commander.SnapshotFieldPlan(s, mode == RunMode.Multiple) : null;
-            if (plan != null || mode == RunMode.Vision) s.ValidateRobotMotion();
-            if (mode == RunMode.Vision || mode == RunMode.Single || mode == RunMode.Multiple) s.ValidateVision();
+            bool useMeasured = plan != null && s.mecheye != null && s.mecheye.useInPlannedRun;
+            if (useMeasured || mode == RunMode.MechEye) s.mecheye.Validate(true);
+            if (plan != null || visionOnly) s.ValidateRobotMotion();
+            if (!useMeasured && (mode == RunMode.Vision || mode == RunMode.Single || mode == RunMode.Multiple)) s.ValidateVision();
             usesChassis = plan != null && plan.Exists(g => g.Exists(t => t.type == TaskType.Chassis));
             usesLift = plan != null && plan.Exists(g => g.Exists(t => t.type == TaskType.Lift));
             if (usesChassis) s.ValidateChassis();
@@ -410,17 +481,17 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
             if (semi) simulation.SetRealRunInputsLocked(true);
             cancellation = new CancellationTokenSource(); stopTask = null; monitorFailure = null; servo.ClearCycleFailure();
             BeginReport(mode.ToString(), null, plan);
-            historyId = RunHistoryCapture.Begin(RunType.REALTIME, semi ? "真实运行/半自动人工跳过视觉" : "现场联调/" + mode, false, plan?.Count ?? 1, false,
+            historyId = RunHistoryCapture.Begin(RunType.REALTIME, useMeasured ? "实物轨迹/梅卡曼德对位及V4" : semi ? "真实运行/半自动人工跳过视觉" : "现场联调/" + mode, false, plan?.Count ?? 1, false,
                 $"机器人:{s.robotIp}，User:{s.userNumber}，Tool:{s.toolNumber}，{s.ContactEffectiveSummary}，" +
                 (s.useLegacyChassisTiming ? "底盘旧模式：估时+人工确认；" : "底盘新模式：任务状态确认；") +
-                (semi ? $"视觉由人工确认跳过；发送估速:{frozenTiming.EstimatedSpeedDeg}°/s，缓冲:{frozenTiming.BufferSeconds}s，最小/最大:{frozenTiming.MinSeconds}/{frozenTiming.MaxSeconds}s" : $"模拟视觉J1/J2:{s.visionJ1Deg}/{s.visionJ2Deg}°"),
+                (useMeasured || mode == RunMode.MechEye ? $"梅卡曼德对位 TCP {s.mecheye.wrenchTool} / 基座坐标" : semi ? $"视觉由人工确认跳过；发送估速:{frozenTiming.EstimatedSpeedDeg}°/s，缓冲:{frozenTiming.BufferSeconds}s，最小/最大:{frozenTiming.MinSeconds}/{frozenTiming.MaxSeconds}s" : $"模拟视觉J1/J2:{s.visionJ1Deg}/{s.visionJ2Deg}°"),
                 reportPath, JsonUtility.ToJson(s));
             historyWasUserStop = historyCollision = false; historyTargetNumber = s.firstTarget;
-            OperationLogTool.RecordLog(OperationType.真实运行, "请求实物流程 - " + mode + (semi ? "（视觉人工跳过，每目标暂停）" : "（视觉为模拟偏移）"));
+            OperationLogTool.RecordLog(OperationType.真实运行, "请求实物流程 - " + mode + (useMeasured || mode == RunMode.MechEye ? "（梅卡曼德实测对位）" : semi ? "（视觉人工跳过，每目标暂停）" : "（视觉为模拟偏移）"));
             RunRecorder.SetReportDirectory(reportPath, historyId);
             robot.BeginMotionDiagnostics(reportPath);
             SetMessage("启动 " + mode + "；参数已冻结");
-            if (mode != RunMode.Vision) await CheckEnvironmentAsync(s);
+            if (!visionOnly) await CheckEnvironmentAsync(s);
             cancellation.Token.ThrowIfCancellationRequested();
             if (!robot.FieldConnectedTo(s))
                 throw new InvalidOperationException("机械臂连接与本次配置不一致；" + robot.DescribeFieldConnection(s));
@@ -434,6 +505,11 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
                         throw new InvalidOperationException("升降连接/IP不匹配");
                 }
             }
+            if (mode == RunMode.MechEye)
+            {
+                SetMessage($"[VISION_CAPTURE] session={visualTarget.session} record={visualTarget.record}");
+                robot.ValidateMechEyeCapture(visualTarget, s);
+            }
             robot.BeginFieldWorkflow(s); acquired = true;
             chassisStopVersion = commander.chassisTCP != null ? commander.chassisTCP.CancellationVersion : 0;
             liftStopVersion = commander.liftTCP != null ? commander.liftTCP.StopVersion : 0;
@@ -446,7 +522,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
             if (usesChassis) { commander.chassisMoveSpeedX = s.chassisSpeedMS; commander.chassisTurnSpeedW = s.chassisTurnRadS; }
             if (usesLift) commander.liftVelocity = s.liftSpeedMmS;
             await robot.ConfirmFieldIdleAsync(cancellation.Token);
-            if (mode != RunMode.Vision)
+            if (!visionOnly)
             {
                 await servo.PrepareFieldServiceAsync(s, false, robotOnly, mode == RunMode.WithdrawOnly || mode == RunMode.UnloadOnly);
                 contactPrepared = true;
@@ -455,14 +531,15 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
             }
             if (plan == null)
             {
-                if (mode == RunMode.Vision) await VisionAsync(s, cancellation.Token);
+                if (mode == RunMode.MechEye) await robot.MoveMechEyeTargetAsync(visualTarget, s, cancellation.Token);
+                else if (mode == RunMode.Vision) await VisionAsync(s, cancellation.Token);
                 else if (robotOnly)
                     await RobotOnlyAsync(s, mode == RunMode.InsertOnly, cancellation.Token, mode == RunMode.UnloadOnly);
                 else await ContactAsync(s, cancellation.Token);
             }
             else await FieldWorkflowSequence.ExecuteAsync(plan,
                 task => ExecuteRecordedFieldTaskAsync(task, s, cancellation.Token),
-                () => semi ? WaitForManualContinueAsync(s, cancellation.Token) : VisionAsync(s, cancellation.Token), () => ContactAsync(s, cancellation.Token),
+                () => useMeasured ? PlannedMechEyeAsync(s, cancellation.Token) : semi ? WaitForManualContinueAsync(s, cancellation.Token) : VisionAsync(s, cancellation.Token), () => ContactAsync(s, cancellation.Token),
                 index => SetMessage("目标 " + (index + 1) + " 已完成"), cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             outcome = robotOnly
@@ -543,6 +620,23 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
         string stage = task.stage == TrajectoryStage.Navigation ? "底盘运动" : task.stage == TrajectoryStage.Lift ? "升降运动" :
             task.stage == TrajectoryStage.ReturnArm ? "机械臂返程" : "机械臂粗定位";
         SetMessage($"目标{historyTargetNumber}：{stage}执行中");
+        if (task.stage == TrajectoryStage.ReturnArm && s.mecheye != null && s.mecheye.useInPlannedRun)
+        {
+            var actual = new double[6];
+            if (visualCoarseJoints == null || !robot.TryCopyActualJoints(actual, .25f))
+                throw new InvalidOperationException("缺少本目标的粗定位末点或返程起点反馈");
+            bool atCoarse = true;
+            for (int j = 0; j < 6; j++)
+                atCoarse &= Math.Abs(actual[j] - visualCoarseJoints[j]) <= s.jointToleranceDeg;
+            if (!atCoarse && s.mecheye.returnAlongAlignment)
+            {
+                robot.RequireFieldJointsNear(visualAlignedJoints, s.jointToleranceDeg);
+                SetMessage("V4已完成，从已核对的对位末点沿本次关节段回到粗定位末点");
+                await robot.MoveFieldJointsAsync(visualCoarseJoints, s, cancel, null, s.mecheye.accelerationPercent);
+            }
+            robot.RequireFieldJointsNear(visualCoarseJoints, s.jointToleranceDeg);
+            visualCoarseJoints = visualAlignedJoints = null;
+        }
         if (SemiAutomaticActive) await commander.ExecuteSemiAutomaticTaskAsync(task, s, trajectoryTiming, cancel);
         else await commander.ExecuteFieldTaskAsync(task, s, cancel);
         if (task.type == TaskType.Chassis && s.useLegacyChassisTiming)
@@ -712,7 +806,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
             if (robot == null || servo == null || !robot.FieldConnectedTo(s) || commander.AnyTaskRunning)
                 throw new InvalidOperationException("先按本次JSON连接正确机械臂并结束其他任务，再复核");
             SetMessage("仅执行停止确认及只读受力复核；不会运动/使能/切工具/清零");
-            Task armStop = robot.StopFieldMotionAsync();
+            Task armStop = robot.StopFieldMotionAsync(s.contactRecoveryStopSpeedDegS);
             var toolStopping = servo.ProgramReady ? servo.StopToolAsync() : null;
             await armStop;
             if (toolStopping != null)
@@ -721,7 +815,7 @@ public sealed partial class FieldCommissioningPanel : MonoBehaviour
                 if (!toolStop.Success) throw new IOException(toolStop.Error);
             }
             if (servo.ProgramReady) await servo.WaitFieldCycleIdleAsync();
-            await robot.EndFieldWorkflowAsync();
+            await robot.EndFieldWorkflowAsync(s.contactRecoveryStopSpeedDegS);
             await servo.ResetContactSessionAsync(s);
             success = true; outcome = "接触记录已解除；未执行运动。请重新核对并勾选本次安全确认。";
         }

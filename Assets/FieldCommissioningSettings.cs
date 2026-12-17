@@ -15,6 +15,9 @@ public sealed class FieldCommissioningSettings
     public string chassisIp = "192.168.192.5", liftIp = "192.168.192.88";
     public int liftPort = 502, toolNumber = 1;
     public int userNumber = 0;
+    // 仅用于人工解除接触复核，两次 Stop 均使用同一次配置快照。
+    public double contactRecoveryStopSpeedDegS = 0.01;
+    public MechEyeFieldOptions mecheye = new MechEyeFieldOptions();
     public float visionJ1Deg = 0, visionJ2Deg = 0;
     public float robotSpeedPercent = 1, jointToleranceDeg = 0.2f, jointTimeoutSeconds = 90;
     // 默认不授予任何关节运动范围。现场依据实际型号/软限位填写六个轴范围后才能运动。
@@ -242,4 +245,46 @@ public sealed class FieldCommissioningSettings
             if (double.IsNaN(joints[i]) || double.IsInfinity(joints[i]) || joints[i] < jointMinDeg[i] || joints[i] > jointMaxDeg[i])
                 throw new ArgumentException($"J{i+1}目标{joints[i]}超出现场配置关节范围");
     }
+}
+
+[Serializable]
+public sealed class MechEyeFieldOptions
+{
+    public string cameraIp = "", userSet = "", handEyePath = "";
+    public int wrenchTool = 4, accelerationPercent = 1;
+    public bool useInPlannedRun = false, returnAlongAlignment = false;
+    // 对应交付脚本的 --no-compensation。非 Tool 4 不套用该单点补偿。
+    public bool disableCompensation = false, calibratedTcpConfirmed = false;
+    public float maxTravelMm = 0, maxRotationDeg = 0, maxAgeSeconds = 60;
+
+    public double alignmentHoldSpeedDegS = 0.01;
+
+    public void ValidateCamera()
+    {
+        if (!string.IsNullOrWhiteSpace(cameraIp) && !IPAddress.TryParse(cameraIp, out _))
+            throw new ArgumentException("mecheye.cameraIp 地址无效");
+    }
+
+    public void Validate(bool motion)
+    {
+        ValidateCamera();
+        if (!(alignmentHoldSpeedDegS > 0 && alignmentHoldSpeedDegS <= 1))
+            throw new ArgumentException("视觉对位静止速度 alignmentHoldSpeedDegS 须大于 0 且不超过 1°/s");
+        if (wrenchTool < 1 || wrenchTool > 50) throw new ArgumentException("视觉 TCP 编号须在 1 至 50 之间");
+        if (!motion) return;
+        FieldCommissioningSettings.Range(accelerationPercent, 1, 10, "视觉运动加速度百分比");
+        if (!calibratedTcpConfirmed) throw new ArgumentException("请先核对扳手 TCP 工作点及轴向，保存 calibratedTcpConfirmed");
+        FieldCommissioningSettings.Range(maxTravelMm, .01f, 1000, "本次允许的 TCP 位移 mm");
+        FieldCommissioningSettings.Range(maxRotationDeg, .01f, 180, "本次允许的 TCP 转角 deg");
+        FieldCommissioningSettings.Range(maxAgeSeconds, 1, 300, "视觉记录有效秒数");
+    }
+}
+
+[Serializable]
+public sealed class MechEyeMotionTarget
+{
+    public double[] pose, flange, tcp;
+    public int tcp_index, epoch, user, tool;
+    public long connection_generation, hold_generation;
+    public string command, utc, session, record;
 }

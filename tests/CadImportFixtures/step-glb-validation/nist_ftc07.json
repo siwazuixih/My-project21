@@ -1,0 +1,42 @@
+{
+  "status": "PASS",
+  "scope": "Published NIST FTC07 STEP specimen, NOT a native CATIA conversion",
+  "source": "/data/Projects/Unity/Unity_Project/wulaoshi/My project21.5/tests/CadImportFixtures/native/nist_ftc_07_asme1_ap242-e2.stp",
+  "source_sha256": "aa8115c12e12a99cc439477cbfd222916f9ec629fbb3c9002b18e0c264c9a892",
+  "output": "/tmp/wulaoshi-real-step-20261127/nist_ftc07.glb",
+  "output_sha256": "eabe0ca6e82cefb35b45c1502f82ac06ef4d974905e16e86fc351070f76c4758",
+  "output_bytes": 906232,
+  "seconds": 0.596,
+  "cad_solids": 1,
+  "cad_faces": 306,
+  "meshed_faces": 306,
+  "triangles": 32215,
+  "glb_triangles": 32215,
+  "meshes": 2,
+  "materials": 2,
+  "cad_bounds_mm": [
+    -155.8029548449659,
+    -123.19000000004574,
+    -111.3529548450839,
+    155.8029548449659,
+    12.70000010008829,
+    146.33519837471383
+  ],
+  "glb_min_m": [
+    -0.15580295026302338,
+    -0.11135295778512957,
+    -0.012699999846518076
+  ],
+  "glb_max_m": [
+    0.15580295026302338,
+    0.14633519947528842,
+    0.12319000065326696
+  ],
+  "glb_size_m": [
+    0.31160590052604675,
+    0.257688157260418,
+    0.13589000049978503
+  ],
+  "bounds_error_mm": 4.581942547599027e-06,
+  "axis_policy": "explicit CAD Z-up -> glTF Y-up; Unity glTFast subsequently reflects X"
+}

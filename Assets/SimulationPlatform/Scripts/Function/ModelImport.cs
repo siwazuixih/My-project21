@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -18,26 +19,30 @@ public class ModelImport : MonoBehaviour
     public InputField ModelPathInput;
     public Boolean UseImportCamera = true;
 
-    /// <summary>导入对话框的文件过滤器，子类可覆盖（例如场景只允许 glb）</summary>
+    /// <summary>STEP先转换为GLB，再复用现有加载流程。</summary>
     protected virtual string ModelFileFilter =>
-        "glTF模型(*.gltf;*.glb)\0*.gltf;*.glb\0所有文件(*.*)\0*.*\0\0";
+        "模型(*.gltf;*.glb;*.stp;*.step)\0*.gltf;*.glb;*.stp;*.step;*.GLTF;*.GLB;*.STP;*.STEP\0所有文件(*.*)\0*.*\0\0";
 
     protected GameObject currentModel;
     protected string modelFilePath;
+    protected string modelSourceFileName;
     protected bool IsModelLoading { get; private set; }
     protected virtual bool IsManagementPreview => false;
     private int modelLoadRevision;
     private bool modelInstantiationActive;
+    private CancellationTokenSource cadImportCancellation;
 
     // Only the management pages call this when changing entries. Keep ModelParent's
     // hierarchy intact because collision sidecars refer to paths beneath the GLB root.
     protected void ResetEditPreview()
     {
+        CancelCadImport();
         modelLoadRevision++;
         IsModelLoading = false;
         if (currentModel != null) Destroy(currentModel);
         currentModel = null;
         modelFilePath = null;
+        modelSourceFileName = null;
         if (ModelDisplayImage != null)
         {
             ModelDisplayImage.enabled = false;
@@ -47,6 +52,15 @@ public class ModelImport : MonoBehaviour
     }
 
     protected virtual void OnPreviewReady() { }
+
+    // Existing management-page label; update in code without editing scene YAML.
+    protected void UpdateManagementFormatHint()
+    {
+        if (BasePanel == null) return;
+        Transform hint = BasePanel.transform.Find("Panel/FormPanel/UploadBox/UploadHint");
+        if (hint != null && hint.TryGetComponent<Text>(out var text))
+            text.text = "支持 GLB、STP、STEP 格式";
+    }
 
     // Management-camera units follow the imported model's world bounds. This is
     // deliberately separate from the existing RunScene auto-framing path.
@@ -71,6 +85,16 @@ public class ModelImport : MonoBehaviour
     {
         if (revision == modelLoadRevision) IsModelLoading = false;
     }
+
+    private void CancelCadImport()
+    {
+        if (cadImportCancellation == null) return;
+        cadImportCancellation.Cancel();
+        cadImportCancellation.Dispose();
+        cadImportCancellation = null;
+    }
+
+    protected virtual void OnDestroy() => CancelCadImport();
 
     public void Start()
     {
@@ -152,12 +176,51 @@ public class ModelImport : MonoBehaviour
             return;
         }
 
-        MessageManage.ShowMessage("模型加载中...");
-        modelFilePath = physicalPath;
+        CancelCadImport();
         int revision = ++modelLoadRevision;
         IsModelLoading = true;
         if (IsManagementPreview && ModelDisplayImage != null) ModelDisplayImage.enabled = false;
-        StartCoroutine(InstantiateGltfModel(PathTool.ToFileUri(physicalPath), physicalPath, revision));
+        StartCoroutine(PrepareModel(physicalPath, revision));
+    }
+
+    private IEnumerator PrepareModel(string sourcePath, int revision)
+    {
+        string physicalPath = sourcePath;
+        if (CadModelConverter.IsStepFile(sourcePath))
+        {
+            MessageManage.ShowMessage("STP 模型转换中，请稍候...");
+            var cancellation = new CancellationTokenSource();
+            cadImportCancellation = cancellation;
+            Task<CadModelConverter.Result> conversion = CadModelConverter.ConvertStepAsync(
+                sourcePath, PathTool.GetExecutableDirPath(), Application.temporaryCachePath, cancellation.Token);
+            yield return new WaitUntil(() => conversion.IsCompleted);
+            if (cadImportCancellation == cancellation)
+            {
+                cadImportCancellation = null;
+                cancellation.Dispose();
+            }
+            if (revision != modelLoadRevision) yield break;
+            if (conversion.IsCanceled || conversion.IsFaulted)
+            {
+                FinishModelLoad(revision);
+                OnPreviewReady();
+                if (conversion.IsFaulted)
+                {
+                    string detail = conversion.Exception.GetBaseException().Message;
+                    Debug.LogWarning("STP 转换失败：" + detail);
+                    MessageManage.ShowMessage("STP 转换失败：" + detail, 2);
+                }
+                yield break;
+            }
+            physicalPath = conversion.Result.FilePath;
+            if (!string.IsNullOrEmpty(conversion.Result.Warning))
+                Debug.LogWarning("STP 转换提示：" + conversion.Result.Warning);
+        }
+        if (revision != modelLoadRevision) yield break;
+        modelFilePath = physicalPath;
+        modelSourceFileName = CadModelConverter.IsStepFile(sourcePath) ? Path.GetFileName(sourcePath) : null;
+        MessageManage.ShowMessage("模型加载中...");
+        yield return InstantiateGltfModel(PathTool.ToFileUri(physicalPath), physicalPath, revision);
     }
 
     protected virtual String LoadModelFromFile(string filePath)
@@ -361,7 +424,7 @@ public class ModelImport : MonoBehaviour
                 OnPreviewReady();
 
                 // 提示里显示原始文件名：没有记录时去掉复制时追加的时间戳
-                string displayName = PathTool.GetDisplayModelFileName(null, modelFilePath);
+                string displayName = PathTool.GetDisplayModelFileName(modelSourceFileName, modelFilePath);
                 if (string.IsNullOrEmpty(displayName))
                 {
                     displayName = currentModel.name;

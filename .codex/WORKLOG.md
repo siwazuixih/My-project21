@@ -1,5 +1,289 @@
 # Worklog
 
+## 2026-12-17 按视觉同学原程序计算现场对位
+
+读取两级 AGENTS、项目记忆和现场审查，核对 multiple target.py、standalone、object_detector、mecheye_camera、回放服务、Unity 联调面板、配置、网关和对位控制。为消除中值与拟合平面、沿用当前姿态与重算姿态之间的偏差，修改 ExternalCode/mecheye_live_measurement.py 直接使用交付 build_entries，取消额外回退，原补偿可关闭。更新 Assets/FieldCommissioningSettings.cs、Assets/MechEyeReplayPanel.cs、tests/test_mecheye_live.py、梅卡曼德现场联调操作.md 和本工程记忆，注明旧审查报告的适用时间。保留其余工作区修改。未修改交付脚本、运动控制、阈值、场景和离线回放。
+
+软件修改完成。对照压缩包两份原脚本字节相同。9 项 Python 测试与 161 项机械臂回环通过，Unity Editor 和 Player 主程序集各 0 错误、10 条既有警告。五组样本用真实权重和模拟位姿对照，5 个有效目标六维结果完全一致，样本 1～3 的接头按原算法深度混杂。另用样本 4 模拟现场相机与反馈，三帧推理、预览和序列化通过。未运行真实设备或打包。下次在 RunScene 实物页只读拍照，核对三行状态、深度原因、补偿开关、拍后姿态、保存记录与原程序。无需新增 Inspector 引用。原 30 mm 回退不再生效，实机前须核定直达路径、单点补偿适用性及 V4 起点。此前普通停止问题仍待独立处理。
+
+## 2026-12-17：完整软件（三维仿真与实物设备下发协同）申请发明专利的立意与撰写思路梳理
+
+- 目标：解答用户“为什么软件能申请专利（与软著的区别）”并结合项目实际控制链路梳理“仿真规划+实物下发执行”完整软件的发明专利立意与权利要求拆解思路。
+- 读取文件：父目录与 `My project21.5` 两级 `AGENTS.md`、`.codex/WORKLOG.md`、`.codex/PROJECT_CONTEXT.md`、`Docs/软著/飞机导管拧紧作业仿真与协同控制软件_交底书草稿.md`、`My project21.5/.codex/VISION_AND_WORKFLOW_REVIEW_2026-12-17.md`，以及 `MissionController.cs`、`BITStarPlanner.cs`、`FieldWorkflowSequence.cs`、`DobotController.Gateway.cs`。
+- 修改文件：仅更新父目录 `.codex/WORKLOG.md` 与 `My project21.5/.codex/WORKLOG.md`；未修改任何 C#/Python 源码、场景、Prefab、配置或软著既有文档，保留 `My project21.5` 当前全部未提交改动（CAD STP 导入、梅卡曼德视觉联调、接触复核阈值等）。
+- 核心结论：将软件从“界面与代码表达（软著）”提炼为“面向导管接头装配的虚实协同仿真规划与多设备受控执行方法及系统（发明专利）”，围绕“双层几何场景映射 → 底盘-升降-机械臂串联预计算 → 仿真/离线/实机三级控制权隔离 → 连续静止窗口视觉对位补偿 → 主控独占网关令牌互锁下的分阶段柔顺拧紧与恢复”五步闭环组织技术交底书。
+- 当前状态：思路梳理完成；待用户与老师确认是否采用代理机构交底书模板以及与课题组视觉/柔顺子课题专利的权利要求边界后，下一步可在 `Docs/专利/` 起草正式专利技术交底书初稿。Unity Editor 无需任何检查或 Inspector 操作。
+
+## 2026-12-17 完整软件演示前审查与离线复核
+
+为 12 月 18 日展示复核视觉至实机流程、既有功能和失败恢复。读取两级 AGENTS 与项目记忆、RunScene、Simulation、FieldCommissioningPanel、MechEyeReplayPanel、DobotController 各分部、ConnectCommander、升降和电批控制、权限、项目保存及构建脚本。对照原始 Word、视觉交付、Python 适配、V4、现场日志和旧 Linux 包。保留已有工作区修改。新增 .codex/VISION_AND_WORKFLOW_REVIEW_2026-12-17.md，更新本记录及 PROJECT_CONTEXT。只做审查与临时目录实验，未改程序、参数、规则或交付文件，未导出或控制硬件。
+
+本轮审查完成。Unity Player 与 Editor 主程序集编译各 0 错误、10 警告，C# 检查 671 项、Python 测试 82 项通过，含另跑的 105.397 秒模拟周期。另验 STEP 转 GLB、五组视觉推理，复现灯误入候选以及接触复核通过后普通停止仍失败。通过的单项检查无法保证真实链路可用。下一步优先处理升降异常仍推进、模拟与实机入口、停止和失联恢复，再核对目标身份、两套 TCP 及 V4 起点与返程。Editor 从 LoginScene 进入 RunScene，核对模式、正式运行与面板差异、目标号、失败及恢复提示。实机单次对位、接触和返程分开验收。
+
+## 2026-12-11 人工解除接触复核速度阈值可配置
+
+读取项目规则、两级项目记忆、现场 StopTrace、Gateway/Feedback、Commissioning、Settings、Panel 和现有测试。工作区已有视觉、现场联调和 CAD 等修改。为处理空闲保持时关节速度反馈波动，仅将人工解除接触的两次 Stop 接入顶层 contactRecoveryStopSpeedDegS（默认 0.01，允许 0.01–0.15 °/s）。提高时同时检查反馈解析器逐帧位置窗口代次、连续 0.5 秒、新鲜空闲反馈和速度。配置对象、机械臂网关、联调控制器及面板、FieldRobotHarness、现场操作文档及本工程记忆已更新，未动外部视觉代码。用 Unity 自带 C# 编译器编译主程序集通过，回环 FieldRobotHarness 161 项通过，覆盖旧停止策略、合法噪声、位置漂移、超速、旧帧及非法配置。软件修改完成；现场值和工具脱离须现场核对，本次未跑实机或导出。下次从完整工程导出并在现场面板展开参数，按文档查看 CONTACT_RECOVERY 和复核报告，不需修改 Inspector。
+
+## 2026-12-11 接触复核 StopTrace 第 4 次诊断
+
+- 对照现场截断的停止摘要及 DobotController.Gateway 的停止确认实现。observed=49、bad=49、stable=0/3 表明确认阶段收到了新反馈，但所有采样均未累计稳定帧。缺少具体失败字段，不能判断物理运动状态或失败原因。仅记录诊断，无源码或参数修改。下一步查看当前 Player 日志同一 trace 的 ACK、可选 POLICY_OVERRIDE、TIMEOUT 全行和 new_sample_failures；保留接触锁，未进行运动或 Editor 操作。
+
+- 同次 ACK 和 TIMEOUT 完整行已补齐：Stop 返回 0，约 17.6 ms 收到 ACK；普通停止判据适用，49 个新样本的失败项只有各关节速度，峰值 0.135701，最大帧龄 8 ms，末帧 J2/J3/J4 超限。未得到多帧实际位置跨度或现场脱离证据。下一步可提取同一编号 WAIT 的 joints_deg 做只读对照；没有修改停止条件或接触记录。
+
+- 现场补齐 10 条 WAIT 快照；按控制器时间覆盖 2.432 s。六轴角度极差分别为 0.000012、0.000021、0.000015、0.000023、0.000016、0.000042°。各快照 mode=5、无报警及碰撞，速度读数多次换向，符合保持位置时速度反馈波动的表现。日志抽样不能证明硬件安全停稳或工具脱离。接触复核尚未进入受力检查，视觉参数与该停止判据独立。本阶段仅核对日志，无工程源码或现场参数修改；以现场控制器自身状态和现场人员确认作为后续核验依据。
+
+## 2026-12-11 视觉交接后因接触记录中止
+
+- 核对现场 Player 摘录、主工程面板 RunAsync / RecoverContactAsync 和电批 ContactSessionBlocked。接触记录存在使该次视觉对位在实际运动前中止，摘要不能判定现场是否仍有机械约束。仅更新本记录。后续由现场确认已脱离后使用已有面板复核停止和受力，查看 ContactRecovery 结果；若成功须重新核对并勾选本次确认、复拍。无 Inspector 操作。
+
+## 2026-12-11 16:14 视觉窗口提交后关闭
+
+- 核对视觉会话、MechEyeReplayPanel.SubmitMotion 和现场对位流程。三帧 pose=ok，点距 0.03 mm，结果保存，末行 motion_handoff；当前代码记录交接后主动关闭视觉窗口。是否发出运动命令及实际到位需要对照同次 Player 日志或 CommissioningReports。本轮仅更新记录。使用现场联调面板或独立 Player 日志核对结果，无需 Inspector 调整。
+
+## 2026-12-11 现场 16:03 基座测量成功、实际对位被拒
+
+- 对照 08:03 UTC 会话、视觉适配器、现场对位入口与参数校验。gateway=19120，三帧 pose=ok，最大点距 0.15 mm，记录保存成功。几何求解给出螺母逼近位姿，但点击时首先由 calibratedTcpConfirmed=false 拒绝；配置的 maxTravelMm 和 maxRotationDeg 均为 0。同时拍摄记录明确降级为仅测量，0.1°/s 的连续静止条件未通过。日志不足以区分瞬时速度超限与反馈连续性变化。
+- 仅更新工作记录。现场核验 Tool 4 的工具中心点、轴向及允许位移/转角后保存，重开预览并重拍；若仍仅测量，按同次观测和反馈 CSV 排查。网关问题已解决，未下发实机运动。本次无需 Editor 操作。
+
+## 2026-12-11 现场 15:54 复拍仍无反馈入口
+
+- 核对新视觉日志、两级记录、网关绑定与预览端口传递代码。两次三帧采集共用同一 launch（gateway=0），点距 0.51 和 0.14 mm，第二次保存成功，六帧均无机器人入口。阈值 0.1 已加载。该日志没有当前监听进程或本次 Player 启动记录，不能断定仍为上一次的 PID。只更新本记录。下一步现场确认所有相关实例退出后的监听状态，用独立 Player 日志启动单个新版，在 RunScene 核对端口及其归属，再进行测量。无需 Inspector 操作。
+
+- 现场随后以独立日志启动新版，Player 记录 19120 启动成功，ss 显示监听者为 Field.x86_64。本次端口冲突已解除。核对 Gateway 只读位姿入口和 Commissioning 外部运动许可，启动时 False 允许只读测量。仅更新本记录，下一步检查实机反馈和新会话三帧 pose、基座坐标；实际对位尚未验证。
+
+## 2026-12-11 现场 07:49 UTC 对位按钮拒绝原因
+
+- 阅读现场视觉会话、主工程规则与项目记录、RunScene 引用、视觉面板、Python 位姿请求和 Dobot 网关启动逻辑。新资源路径和阈值 0.1 已生效。launch 的 gateway=0，三帧均未发出位姿请求，框选测量三帧最大点距 0.53 mm，保存成功，随后 motion_refused。当前会话只有相机测量，速度判据尚未执行。
+- 代码和场景静态核对完成，仅更新本工作记录。该日志不能区分控制器引用、组件状态和监听启动失败；应在退出前保留同一运行的 Player.log，查 [RobotGateway] 以及现场电脑 19120 端口占用。原场景中 Simulation.Dobot 与 ConnectCommander.dobotTCP 指向同一控制器。现场重开单实例后检查机械臂反馈、重开预览并重新拍照，核对非零 gateway、pose=ok 和基座 XYZ。运动另需实际核定的 TCP 和行程。
+
+- 现场补证：Player.log 报 Address already in use，ss 确认 127.0.0.1:19120 已由 1.16.x86_64 监听。进程名不能单独确定安装目录。仅更新记录；现场无任务时正常退出相关实例，确认端口释放后单开新版，再看 gateway、三帧 pose 和基座坐标。恢复情况待现场验证。
+
+## 2026-12-11 复用现场视觉文件和可调对位静止速度
+
+- 核对两级规则、工作记录、项目上下文，现场 1.16 路径、构建后处理、预览入口、Python 适配器、Dobot 反馈和运动代码、现场参数及回归用例。工作区已有 CAD、设备联调、视觉改动。
+- 修改 ExternalRuntimeBuildPostprocessor、MechEyeReplayPanel、mecheye_replay_server：Linux 四场景 Build 只带新版梅卡曼德适配脚本，从已有 ExternalCode 读取厂商模型、标定、样本、SDK 和解释器。识别旧 1.16 和先前 1211 安装，支持 MECHEYE_EXTERNAL_CODE。记录实际解释器和资源路径。未修改视觉同学的代码和模型。
+- 修改 FieldCommissioningSettings、DobotController 的 Feedback/Gateway/Commissioning、mecheye_live_measurement、FieldRobotHarness、部署和现场操作说明。视觉拍摄到对位下发跟踪独立的静止速度阈值及反馈代次；改值使旧目标失效。现场操作入口为“显示视觉参数”，默认 0.01°/s，输入验证为 (0,1]°/s。停止诊断和 V4 交接沿用独立检查。
+- Unity 2022.3.62f2c1 独立副本构建四场景成功，核验旧 JSON 缺字段回填默认值和旧安装路径选择。父目录发布文件“飞机导管拧紧系统-1211-复用视觉-linux-x86_64.tar.gz”共 383115286 字节；解压验证新适配器使用旧目录模型和 SDK，样本 1 接头为 507.23 mm。现场流程 129 项、机械臂回环 154 项和 Python 测量 6 组通过，网关与连接生命周期测试工程编译通过。
+- 软件修改与无设备验证完成。现场值待确认；下一步将新包解压到独立目录，与旧版共用视觉资源，在正式实物界面保存参数、重开预览、复拍并用日志核对。未下发实机动作，无 Inspector 绑定操作。
+
+## 2026-12-11 核对视觉静止速度阈值的调整范围
+
+- 回答阈值调整方式。核对两级规则、上下文和工作记录，以及 Feedback、Gateway、Commissioning 和现场参数面板。当前固定数值同时参与连续反馈计数与瞬时采样，采样复用于 V4 交接；整机停止确认还有独立判据。仅记录本次核对，未改阈值或程序。若需要现场可调，应限定为视觉对位专用参数，并用静止与慢动的反馈验证，现有独立停止检查需分别处理。无需 Editor 操作。
+
+## 2026-12-11 将自行导出的普通 Linux Build 用于完整系统现场联调
+
+- 阅读两级规则与上下文、Build 后处理、部署文档、VisionImageReceiver、视觉面板、现场配置及测量适配器。原工程已有未提交的视觉、机械臂、CAD 改动。
+- 将便携运行时压缩包放在主工程 ExternalCode（大文件忽略 Git），修改 ExternalRuntimeBuildPostprocessor、MechEyeReplayPanel 和部署、现场操作文档，常规 Build 即可在 Linux 整包内使用视觉和 SDK。未更换登录入口、运行场景或视觉同学的模型和代码。
+- 修改 FieldCommissioningSettings、视觉面板、mecheye_live_measurement.py、test_mecheye_live.py。只读测量允许对位参数暂缺或填错，几何校验仅阻止生成不合规的对位目标，在日志和结果中说明原因。保持现场实际运动校验。现场流程回归 129 项、视觉适配器 6 组通过，含对位参数错误仍可获得三维测量。
+- 隔离副本用 Unity 2022.3.62f2c1 常规四场景 Linux Build 通过。构建日志确认登录、Main、RunScene、MainScene 及视觉运行时导出。整包以 tar.gz 压缩、换目录解压后验证四个场景文件、程序集和脚本，包内解释器成功导入 SDK 并识别 2400×1800 样本 1，接头深度 507.23 mm。后续在主工程 File → Build Settings 自行 Build，在完整软件中登录、打开原项目、实物模式进入视觉预览再拍摄。无需 Inspector 绑定。实物相机、定位精度及机械臂运动仍需现场复核。
+
+## 2026-12-11 核对现场复测包来源
+
+- 核对两级工程规则与记录、主工程 Git 状态、EditorBuildSettings 和本次 Linux 构建日志。视觉修改位于 My project21.5 工作区，Player 从该工作区的临时副本构建，包含正式 RunScene。只更新本日志。来源核对完成；现场验证使用正式运行界面的视觉预览，后续开发继续打开原主工程。
+
+## 2026-12-11 现场只读三帧测量与 Linux 复测包
+
+- 阅读规则、两级工作记录和上下文、06:40 UTC 视觉日志、相应机器人反馈 CSV、Dobot 反馈/网关、视觉适配器、运行面板与打包脚本。原工作区已有视觉、现场联调及 CAD 改动。
+- 修改 Assets/DobotController.Feedback.cs、Assets/DobotController.Gateway.cs、ExternalCode/mecheye_live_measurement.py、tests/FieldRobotHarness/Program.cs、tests/test_mecheye_live.py 和《梅卡曼德现场联调操作》。只读拍照连续核对位置，允许现场读取基座 XYZ；严格速度在拍摄中越界时移除可执行目标。保持机械臂控制及外部视觉同学交付文件原样。
+- 已构建四场景 Linux Player 并在工程上级输出 MechEye-Measure-1211-linux-x86_64.tar.gz，提供现场已有 Data、Files、可选 models 的复制启动方式和内置离线解释器。独立解压对比编译程序集和适配器、验证模型推理、相机 SDK 导入及 5 组 Python 测试。样本 1 接头深度 507.23 mm。现场反馈抽样由生产解析器回放，104 点只读持续稳定，102 点速度超限；CSV 缺少报警/碰撞字段，回放设为零。FieldRobotHarness 147 项通过。
+- 完成无设备验证。无图形冒烟进入登录初始化后由测试限时结束；登录背景有缺失脚本提示，未验证现场图形显示。模拟迁移使用空配置目录，无真实账号和工艺项目。在现场或 Editor 的 RunScene 连接反馈、打开现场测量、重拍三帧、框选保存并对照独立 User 0 参考值；失败优先看 pose、base_issue。本轮未测试实机运动，无需更改 Inspector。
+
+## 2026-12-11 对齐机器人反馈 CSV 与三帧拍摄时间
+
+- 读取现场机器人反馈 CSV、上一轮视觉会话、运行数据采样代码及视觉网关停稳条件。按 UTC 对齐每次 capture 至 inference 的区间，三段各 26 条，分别有 26、26、25 条至少一个关节绝对速度大于 0.01°/s。整个首帧开始至末帧结束（含间隔）共 104 条，102 条超过速度门槛。104 条均为有效新样本，年龄约 0～8 ms，模式 5、User 0、Tool 4、当前命令 1 保持一致。最大速度出现在 J6（0.203552°/s），任一轴的最大角度跨度约 0.0000591°。
+- 软件的瞬时速度判据是本次拒绝的最有力解释。CSV 为约 10 Hz 抽样，不含报警/碰撞位，不能逐次还原网关拒绝瞬间，也不构成实物静止或运动许可。只更新本日志，未改程序或现场配置。若进一步评估只读拍照的停稳策略，应单独验证真正移动、慢漂、丢帧及运动许可边界；Editor 无需改 Inspector。
+
+## 2026-12-11 现场三帧反馈拒绝的诊断
+
+- 阅读现场 06:40 UTC 的视觉日志、两级工程记录、Dobot 网关、反馈按钮和运行数据的 CSV 字段。参数组 11 选用成功，三帧均有采集和推理。第二次框选测得三帧最大点距 0.04 mm，保存相机结果后对位请求被拒绝。三帧的 pose 只有相同的通用错误，实际失败条件尚待同一时段的反馈核实。
+- 修改自有 Assets/DobotController.Gateway.cs 和 tests/FieldRobotHarness/Program.cs。视觉拒绝时把同一反馈快照的首个失败条件、序号、年龄、模式、报警、碰撞和六轴速度一起返回给现有视觉界面与日志。保留原有运行条件。在回环模拟器上核对过期反馈与 J1 速度 0.067851 的诊断及拒绝时无运动指令。仅更新主工程，未部署现场 Player；新增长期诊断信息同步记入项目上下文。
+- 现场无需 Inspector 操作。优先提取此次拍摄时段已有的 robot-feedback CSV。使用更新后的 Player 可从同一运行入口重新拍三帧，再看 inference 行的同步状态。
+
+## 2026-12-11 现场拍照 2 已出图，仅有相机坐标
+
+- 按用户截图对照 MechEyeReplayPanel、DobotController.Gateway、现场反馈检查与三帧处理。14:34:02 的接头相机测量为 (-23.93, -9.36, 338.31) mm，三帧最大点距 0.05 mm。基座换算因拍照期间的反馈检查未通过。现版通用提示无法区分反馈时效、模式、报警、碰撞或关节速度条件。
+- 仅更新日志。现场下一步是查看“检查机械臂反馈”结果，停稳重拍，核对是否出现基座 XYZ，以本次测量记录及视觉日志继续诊断。当前截图不构成视觉运动或 V4 验收。
+
+## 2026-12-11 现场版首次相机连接超时
+
+- 对照用户提供的现场会话、相机交付模块的 connect 调用顺序和本地现场测量适配。现场版本以 live=True 启动 .mecheye-live-env，通过模型初始化后连接 192.168.192.10；SDK 无法取得连接相机的以太网口地址并返回 -2，尚未开始三帧采集。
+- 当前 userSet 填为 192.168.192.11，需在 Viewer 核对参数组名（交付默认 11），参数组选择位于本次失败之后。仅记录诊断。下次在现场机核对设备 IP、网卡和路由，关闭 Viewer 连接后从软件重拍，检查 capture/inference 是否覆盖三帧。现场网络可达性和硬件结果待核实。
+
+## 2026-12-11 离线回放提示缺 ultralytics
+
+- 阅读项目两级规则和记忆、回放面板、Python 服务、构建资源清单及操作文档。截图为样本 1 的回放错误，本开发机当天日志使用 .mecheye-env 并成功返回 select_roi；照片所在进程的解释器路径待现场日志核实。
+- 用系统 Python 在实际回放 HTTP 接口复现同一条导入错误。在自有 mecheye_replay_server.py 的提示中补充实际解释器和对应配置项，更新操作文档和项目记录。视觉同学的程序与模型未修改。
+- 在工作区父目录准备 MechEye-runtime-linux-x86_64.tar.gz（SHA-256 为 061a5ce919ca3a954f424cd0eae6df6fabbbe5d57e0e51fd351df183c43528af）。在另一临时目录解压，使用包内解释器导入 SDK、运行交付模型，并通过软件回放 HTTP 入口读回样本 1 的 JPEG 和接头深度 507.229 mm。现场下一步按文档运行包内脚本，重开视觉预览看样本 1 出图；Inspector 无需改动，目标机和实物相机待现场验证。
+
+## 2026-12-09 核对正式运行页的视觉入口
+
+- 对照 RunScene 的按钮绑定、Simulation.StartRun、VisionImageReceiver、FieldCommissioningPanel、FieldWorkflowSequence 和现场保存的配置。正式实物运行按钮进入半自动编排，启用 mecheye.useInPlannedRun 后，每个目标粗定位和 V4 之间等待现场视觉对位。当前本机旧配置没有该字段，按默认 false 运行。
+- 此次仅更新本日志。明天在 Editor 选实物模式、关闭离线验证，保存开关后从正式运行页开始单目标，检查粗定位后的目标提示；真机联测仍待现场完成。
+
+## 2026-12-09 可配置视觉对位、实际运动联调入口和错误记录
+
+- 用户要求外部视觉交付保持原样，次日测试实际机械臂并可和视觉同学共同确认参数。已阅读父/主项目规则与记忆、视觉面板、Python 适配、交付扳手几何和 SDK 指令格式、Dobot 网关与反馈、现场编排/轨迹/配置/报告及测试夹具。保留既有 CAD 和其他未提交工作。逐项 SHA-256 比对原始 ZIP 中的 432 个交付文件，差异为 0。
+- 修改自有 MechEyeReplayPanel、FieldCommissioningPanel、FieldCommissioningSettings、DobotController.Commissioning/Gateway 和两份 Python 适配。外部算法返回的扳手与复拍位姿分别处理。三帧均通过才提供可提交目标，借用现场唯一运动控制链和已确认的实际关节末点，避免把误检、多目标、过期位姿或工具坐标混用带入运动和接触。
+- 新增现场参数、显式单次运动、计划目标号和 V4 确认、可选对位反向返程、独立会话日志和运动/测量关联。更新 tests/test_mecheye_live.py、tests/FieldRobotHarness/Program.cs、DEPLOYMENT.md、两份项目记录，新建《梅卡曼德现场联调操作.md》。现场已有配置文件和真实运动授权保持由现场人员决定。
+- 本机现场 Python 五组测试通过。C# 回环机械臂 139 项、流程 129 项通过，覆盖位移超限、过期、TCP 未确认、正解复核失败、非零 User 与自定义 TCP、到位及状态变化后拒绝交接。隔离 Unity 2022.3.62f2c1 编译和 Play 故障注入六项通过，核实掉线原因和 traceback 落盘、同窗重拍、真实样本保存与缺少现场控制组件时拒绝执行。另用真实 Python 与生产 C# 回环协议对读三帧六组位姿，使用 Tool 3、12 mm 逼近完成实样对位计算。独立 Unity 假控制器实际执行计划入口，粗定位后等待、错目标拒绝、正确对位后等待、人工确认才放行 V4 四项通过。测试日志见 /tmp/mecheye-field-check。
+- 软件测试与操作文档完成。现场 SDK 发现 0 台相机，本轮未连接真臂、未真机拧紧或验证绝对精度。Editor 无新增 Inspector 绑定。现场按操作文档先核对手眼、TCP、工具轴向、关节路径及运动上限，再测参考点、一次对位和单目标 V4。
+
+## 2026-12-09 第二阶段现场只读测量与参考点核验
+
+- 目标是用真机采集入口测量接头，并保留可和已知基座参考点复核的记录。读取父目录和主工程规则、开发记录、RunScene、原回放面板和服务、Dobot 网关与反馈、交付的相机/识别/手眼代码和构建后处理。
+- 扩展 Assets/MechEyeReplayPanel.cs、VisionImageReceiver.cs、DobotController.Gateway.cs、DobotController.Feedback.cs、Editor/ExternalRuntimeBuildPostprocessor.cs 与 ExternalCode/mecheye_replay_server.py。新增 mecheye_live_measurement.py 和 tests/test_mecheye_live.py，调整 FieldRobotHarness、RobotGatewayHarness 及 .gitignore，更新主工程两份项目记录。保留此前 CAD 等工作区改动。
+- 实物页按需采三帧并冻结，要求每帧框内唯一候选、有效深度和稳定相机坐标。现场人工确认目标以降低方块灯误选风险，操作员可另录参考点验证绝对误差。通过 Unity 现有机器人连接只读获取拍照前后静止位姿，避免双控制通道和旧位姿换算。原始观测随结果保存，方便定位误差来源。
+- 隔离 Unity 2022.3.62f2c1 编译并在 Play 模式以交付样本和测试位姿跑通 9 项检查，含双候选拒绝、接头换算、参考值保存、换目标失效及数据源切换。另核对输出 JSON 有三帧且其误差与记录值重算一致。Python 四组测试通过，三套 C# 测试工程编译成功，FieldRobotHarness 回归 132 项通过。日志在 /tmp/mecheye-phase2/final.log 和 robot-final.log。
+- 本机现场环境 ExternalCode/.mecheye-live-env 已就绪（Python 3.10、MechEyeAPI 2.6.0、CPU PyTorch 2.9.1、ultralytics 8.4.183）。在同一进程成功导入 SDK 并运行交付模型，样本 1 读出方块灯和接头，接头 Z 为 507.23 mm。pip check 和该环境下的四组测量测试均通过。
+- 软件链路验证完成。官方 SDK 在当前网卡发现 0 台相机，现场实拍、静止真臂位姿和标定精度待验。本阶段没有驱动现场设备运动。Editor 无需新 Inspector 绑定。现场下一步在实物模式打开视觉预览，拍三帧并单独框选接头，用已知 User 0 基座参考点保存测量，再换点复测，按项目指标判断定位精度。
+
+## 2026-12-09 第一阶段运行页人工复核与样本 1 误检记录
+
+- 用户在 RunScene 复核离线回放，其余交互反馈正常。对照用户截图、项目记录及 mecheye_replay_server.py 的候选和框选逻辑。样本 1 原图约 (789,585) 为用户指出的方块灯，置信度 89%，Z 720.11 mm；接头候选约 (1042,742)，置信度 75%，Z 507.23 mm。此前把最大候选用于数值回归，只能验证链路，不能作为接头识别正确的依据。
+- 离线集成实验完成；方块灯列为视觉误检样本。仅补充本工作日志，无业务代码或 Inspector 修改。后续由视觉侧复核该样本，真机测量阶段再核验目标身份与实际定位误差。
+
+## 2026-12-09 第一阶段实现与验证：运行页梅卡曼德离线回放
+
+- 读取父/主工程规则、日志与上下文、前次交付分析、RunScene、VisionImageReceiver、VisionVideoPointerHandler、RuntimeConsole、MissionController、RealSense 服务、外部运行资源构建器和原始检测/采集源码。保留已有 CAD 和交付资料的改动。
+- 修改 Assets/VisionImageReceiver.cs、Assets/Editor/ExternalRuntimeBuildPostprocessor.cs，新增 Assets/MechEyeReplayPanel.cs 及 meta、ExternalCode/mecheye_replay_server.py，更新主工程两份项目记录。本机准备了独立的 CPU 推理环境 ExternalCode/.mecheye-env（Git 忽略）。模型默认路径显式选择梅卡曼德/best.pt，权重版本为 ultralytics 8.4.183；使用同学原始检测和深度筛选，减少重复实现。视觉框选及结果只依赖相机系，与机器人命令隔离。
+- 实际五组样本全部解码、推理和输出 JPEG/三维结果，检测候选数依次为 2、2、3、5、5。样本 1 的最大有效候选在原图 (789,585)，相机坐标约 (-194,-97,719) mm；样本 4 在 (988,705) 有仅轮廓候选。检查未框选、空框、深度无效、并列最大候选和缓存复用。构建复制在相同目录重复执行，修正源模型只读导致二次覆盖失败的问题。20 个回放文件逐个校验匹配。
+- 隔离工程 Unity 2022.3.62f2c1 编译，核对真实 RunScene 的 Simulation/StatusReal/MissionController/现场视频入口，在无硬件测试场景 Play 跑通 18 项检查，覆盖按钮、识别、坐标、样本 4 真无深度、换目标/样本、真实 MissionController 索引事件、断开/重开以及识别中关闭进程。最后一次退出码 0，证据在 /tmp/mecheye-stage1/targets.log。未生成完整 Player 或连接现场设备。
+- 本阶段完成。Editor 无新 Inspector 绑定：运行页仿真模式→视觉预览→样本1拖框→换目标/清框→样本4白轮廓→关闭重开；有工艺目标时核对实际名称，无目标时显示练习编号。下一阶段从现场只测量、核对手眼/工具坐标及精度开始。
+
+## 2026-12-09 梅卡曼德视觉交付审查与集成方案
+
+- 阅读父目录和主工程规则、开发日志及长期上下文，提取《程序名字.docx》，核对梅卡曼德目录的采集、检测、标定、多目标、单目标、摆拍、电批和离线样本。对照 VisionImageReceiver、RealSense HTTP 服务、ConnectCommander、FieldWorkflowSequence、FieldCommissioningPanel、Dobot 网关、V4 设置与构建复制逻辑。
+- 方案完成。本轮只更新主工程 WORKLOG 和 PROJECT_CONTEXT。保留既有 CAD、资料和开发记录改动。已通过 MechEyeOffline 实际读取五组 2400×1800 彩图、深度及有序点云；当前检查用的 Python 缺 ultralytics 和 mecheye，未重跑模型或连接设备。随包结果的 robot_status 是 default_pose。
+- 建议复用无窗口检测 API 和现有 HTTP 预览，把测量接在真实粗定位后、V4 接触前，沿用 Unity 唯一机器人控制链。下次从离线画面、目标绑定及测量有效性开始，再现场核实模型、手眼和 Tool 4 到接触工具的转换。本轮无 Inspector 操作，实施后在 RunScene 验证切换数据源、断线/旧帧处理和关停。
+
+## 2026-11-30：核对主工程已修改及用户自助打包步骤
+
+- 读取父/本工程规则、两份记忆及 Git 状态，核对 CadImportBuildPostprocessor、CadModelConverter、CAD README 和本机对应 Unity 的 Windows 构建模块、bundle/解释器/OCP 文件。主工程包含本次修改，未提交；本机可直接从 Unity Build Settings 选 Windows x64 构建，新构建会自动复制 STP 转换环境。换构建机应带修改源码并一次性准备被 Git 忽略的 .runtime。仅更新父/本工程日志、核对文档差异，无代码修改、构建或 Inspector 变更。下次正常 Build 到新目录，再拷贝整个目录进行 Windows 体验。
+
+## 2026-11-30：澄清 Windows STP 测试包内容
+
+- 用户问测试包完整程度。重读父/本工程规则和两份记忆并检查 Git，仅查实际 ZIP 清单。确认 697 个文件，含完整 Player 和程序程序集、MuJoCo/VHACD、Python/OCP，未带本地项目 Data/Files，ExternalCode 仅 CAD。可验证原软件界面和模型导入，已做的是 STP/GLB 专项验证，整套设备联动及 Windows 实际界面未验收。仅更新父/主工程日志，范围确认完成，ZIP 与业务代码不变。实测无需 Editor 或 Inspector，复用旧项目需带对应 Data/Files。
+
+## 2026-11-30：随包部署 Windows x64 STP 转换器
+
+- 用户要求实际修改。读取父/本工程 AGENTS、WORKLOG、PROJECT_CONTEXT 与 Git，保留本轮前所有未提交内容。查看 ModelImport 调用、CadModelConverter、CadImportBuildPostprocessor、CAD worker/安装器/README、测试夹具、构建模块和两份现有 Unity 验证脚本。
+- CadImportBuildPostprocessor 校验和复制 Windows x64 bundle，缺少 Python/标准库/OCP 或 STEP DLL 时指出准备命令。CadModelConverter 相对定位随包 Python，保留显式覆盖和外部解释器回退，启用 UTF-8 进程输出。setup_runtime.py 新增 SHA-256 固定的 Windows 跨平台准备模式，按 wheel 安装布局放置 DLL，保留许可。worker 使用嵌入环境的匹配依赖，继续支持 Linux/原手动环境。更新 README 和现有构建夹具断言。
+- 已准备本工程忽略 Git 的 .runtime/windows-x86_64/bundle（322MiB），来自官方 Windows Python 3.11.9 和 PyPI OCP7.7.0 cp311。Python SHA 对照官网 Sigstore 记录摘要并对照发布页 MD5，OCP SHA 对照 PyPI。打包不下载，目标机不需安装 CAD Python。
+- 隔离 Unity 2022.3.62f2c1 实际 Windows x64 构建退出0，构建日志确认复制 Windows CAD 依赖，输出含 MuJoCo/VHACD x64。独立 Wine 用产物解释器执行真实 FTC07 STP（输入输出中文空格路径），306/306 面、32215 三角、906232字节。Unity Linux 编辑器跑现有生产导入协程回归45项全通过，包含直接 GLB 不依赖 CAD。ZIP 全文件 CRC 和必需文件核验通过。证据 /tmp/wulaoshi-cad-win-20261130。
+- 测试包位于父目录 Windows-STP-20261130.zip，697文件，SHA256 7d06becdeeda9ecb945af3dde4ba6443bb00b4d2c79c85b02e103114883b8379。当前修改完成及构建成功，实际 Windows GUI 和用户原 STP 待验。测试包没有复制本地 Data/Files 和真实设备 Python。未改主工程场景、设置、meta、已有用户源码改动或设备逻辑，更新父/本工程日志和上下文，Git diff 空白检查。
+- 下一步在 Windows 完整解包运行 PipeTightening.exe，检查接头/场景两个入口 STP/GLB、预览、保存与重开，无 Inspector 绑定。后续从新包 Player.log 完整转换错误定位其余平台/文件问题，当前不改旧输出。
+
+## 2026-11-30：分析 Windows 新版 STP 导入失败（不改程序）
+
+- 用户已打包两份Windows版，旧版GLB正常，STP接入后新版导STP失败；要求先列可能原因。读取父/本工程规则、近期日志/上下文和Git，保留全部未提交STP接入、CAD资料/夹具及原未跟踪文件。核对CadModelConverter/CadImportBuildPostprocessor、ModelImport.PrepareModel、JointEdit/SceneEdit和FileDialog差异、worker/setup/README、.runtime及构建验证源码/JSON。
+- 源.runtime只有linux-x86_64，无windows-x86_64；后处理21行只处理Linux64/Windows64，35—40行缺目标依赖只警告返回，软件仍可导出；不携带Python解释器。STP先由独立Python/OCP转GLB，GLB完全绕过该层，最优先怀疑Windows转换依赖和解释器未准备；尚未检查用户实际Windows输出包，不能认定唯一根因。
+- ResolvePython100行依次用CAD_IMPORT_PYTHON、平台python-path.txt有效路径、Windows的python；命令不可用/迁机旧路径/版本位数不匹配均需查。setup限定3.8～3.11，固定OCP7.7.0；官方PyPI文件表确认Windows x86-64 wheel按CPython版本区分，不能复制本机Linux依赖代替。其次查脚本漏带/非64位构建或后处理未执行、OCP加载错误，再考虑STP内容/路径/缓存权限。
+- 当前接入对FileDialog只改Linux KDialog分隔，Windows原分支保持；待确认新版是否还能导同一GLB，不能仅凭旧版GLB正常排除新版公共入口问题。历史45项及真实NIST只证明Linux路径；build-runtime-result明确Windows仅脚本staging、不是Windows执行验收。已异步问完整错误与新版GLB结果；当前工作区/相邻TEST未定位实际包或Player.log。
+- 建议先只查看输出包ExternalCode/CadImport/step_to_glb.py和.runtime/windows-x86_64/packages、取日志“STP转换失败”后完整信息，不先安装/改代码。源码层面可能原因分析完成，最终归因待实际包和日志；无需Inspector改绑或Editor操作。
+- 本轮只更新父/子四份记忆，未改C#/Python/资源/场景/Prefab/meta/设置/依赖/持久配置，未编译/构建/Play或启动设备/服务/安装器。收尾8份关键源SHA不变、git diff空白检查；下一步按缺脚本/解释器/OCP或模型解析证据确定最小修复，不引入审阅功能扩展。
+
+## 2026-11-27：正式接入STP/STEP模型导入
+
+- 用户授权把转换方案加入现有软件。重读父/本工程规则/两份记忆和Git，读取ModelImport/SceneEdit/JointEdit、FileDialogUtility、FileManager/PathTool/GlbModel、ModelManager/OperationLogTool、原构建后处理、CAD报告/探针/包元数据；只读检查MainScene的UploadHint路径。原记忆、CAD夹具、原未跟踪文件和Windows等其他工作保留。
+- ModelImport新增按需STEP准备协程，独立转换完成后复用glTFast；只把生成GLB赋给保存路径，保留STP原名；新选择/退出/销毁取消转换，revision隔离迟到结果，失败恢复旧预览/编辑。SceneEdit/JointEdit过滤与校验支持STP/STEP大小写、原始文件名UI/保存和原GLB相容。运行时改两页既有UploadHint文字，不改YAML/Inspector；KDialog多后缀改空格分隔。
+- 新Assets/SimulationPlatform/Scripts/Tool/CadModelConverter.cs/.meta：纯C#后台worker，UTF-8无shell参数、输出读取、取消自身进程和失败缓存释放；不调用设备、不查未使用功能、不设易误伤大模型的固定转换时限。新ExternalCode/CadImport的Python worker/一次性安装器/README/局部忽略规则：XCAF读STEP→网格→GLB，毫米→米、Z-up→Y-up及零旋转外根；基本读取/非空网格检查，无PMI/历史强制门槛，部分面网格化失败警告。
+- 本机官方OCP7.7.0 wheel SHA再次核对，离线装到ExternalCode/CadImport/.runtime/linux-x86_64，持久化且忽略Git，未改系统或原视觉/拧紧Python，无/tmp运行依赖。新Assets/Editor/CadImportBuildPostprocessor.cs/.meta准备Linux/Windows各自转换文件，缺目标依赖只提示、不阻断软件构建。Python本体不内嵌；Windows对应依赖与目标机运行未验。
+- 验证：实际worker输出NIST GLB906232字节与早期已验GLB哈希一致（306面/32215三角形），纯线框输入实际拒绝且无空GLB。隔离/tmp/wulaoshi-step-integration-20261127编译全部运行源码及新后处理，最终222个C#源和新后处理与主工程字节一致，无C#错；最终45项集成通过、进程0，驱动真正PrepareModel/Instantiate协程、两个页面真实保存/ModelManager XML重开。包含格式提示、中文空格/引号/美元名、单位轴向/非空网格、STP原名和Files相对GLB、重复保存、错误不覆盖旧模型、取消迟到拒绝、缺Python仅STP失败且GLB仍可用。无Play/完整GUI截图、生产库/现场配置或设备服务操作。
+- 独立构建资源检查通过、进程0：Linux真实后处理复制后从staging执行C#转换，Windows不混Linux库；非实际Player构建/Windows运行。新.meta曾因GUID手写33位使Editor脚本被忽略，现修正为32位并最终编译/补验；既有.meta保持。新增tests/CadImportFixtures两个隔离验证C#及两份结果JSON，更新CAD报告、夹具说明和父/子记忆；未改Packages/ProjectSettings/场景/Prefab/生产JSON或GitHEAD/索引。
+- 接入阶段完成；收尾diff/空白、SDK/源/产物哈希、依赖忽略与自有进程释放检查。用户停止Play等待编译后，可从场景/接头管理选STP，手验外观、旋转缩放、保存重开及碰撞编辑，无新增Inspector字段。下步老师实际STP/复杂装配及Windows目标环境验收；原生CATPart/CATProduct仍未接入，不提交推送。
+
+## 2026-11-27：先核对CATIA转GLB条件，再实测真实STP链路
+
+- 最新需求：CATIA只是对方模型来源，允许对方导出STP，不要求CATIA显示或必须独立原生导入。重读父/本工程规则、记忆、Git，读取CAD报告/来源、ModelImport、ModelMouseInteraction、FileManager、PathTool、GlbModel及临时探针；保留Windows等记录、原未跟踪文件和既有测试资料。
+- CAD Exchanger官方示例要求先申请取得评估许可和包地址，本机未找到SDK，未申请许可/注册/采购或实际执行该SDK。只记条件受阻、不记模型转换失败或成功；前cadmpeg0.6.12两个原件失败结论保留。
+- 新临时目录/tmp/wulaoshi-real-step-20261127：真实公开NIST FTC07 STP→GLB转换完成，1实体/306面全部网格化、32215三角形、2mesh/2材质、906232字节。文件声明英寸，读取毫米、导出米；明确Z-up→Y-up与CadImportRoot保护预览重置。初次比较把曲线/标注范围纳入导致误报，改对比实际面的精确几何边界，误差约0.0000046mm，未放宽阈值；不以PMI/历史未导出阻断显示。
+- 同Unity2022.3.62f2c1/glTFast6.14.1隔离54项通过、进程0、无C#编译错误，4份生产辅助脚本哈希不变。实际23906顶点/32215三角形，Renderer/材质/MeshCollider、预览重置后尺寸、Files复制与XML相对路径保存重开、子路径稳定、中文空格路径通过。首次沙盒授权IPC/缓存只读退出199，获准隔离启动后通过；非Play/nographics，无完整管理GUI/截图/生产碰撞编辑恢复或Windows测试，无现场数据/设备操作。
+- 新增tests/CadImportFixtures/step-glb-validation内GLB、Python/C#探针、两份结果JSON及README；更新两份CAD报告、父/子WORKLOG/PROJECT_CONTEXT，说明真实STP结果与早期自建STEP/失败原生结果不同。运行代码/资源/场景/Prefab/meta/Packages/ProjectSettings和设备配置不改，GitHEAD/索引保持；收尾查产物/源哈希及diff空白。
+- 本轮试验完成、真实公开STP路径可用；老师文件/真实CATIA导出和正式入口接入仍未完成。下一步用对方实际STP复测后按需转换接入，CAD缺依赖不影响原GLB。Editor可选测试nist_ftc07.glb手验外观、旋转缩放、保存重开，无新Inspector字段。
+
+## 2026-11-27：直接导出 Windows 包的前置核对
+
+- 用户询问直接选win导出是否可行。重读父/本工程规则/两份记忆并查看Git，保留已有记忆、CAD报告/夹具及其他未跟踪文件；核对ProjectVersion、BuildSettings/后端、manifest、ExternalRuntimeBuildPostprocessor、DLL/meta与本机安装模块。
+- 当前2022.3.62f2c1的/home/qq/Unity/Hub/Editor/2022.3.62f2c1/Editor/Data/PlaybackEngines仅LinuxStandaloneSupport，Windows模块未见。先经Hub补对应版本支持，再在Build Settings选Windows/Intel64→Switch Platform→Build新目录，现有代码可先尝试，不先新增功能。官方依据Hub Add modules及2022.3 Windows Build Settings。
+- 已有Windows MuJoCo/VHACD DLL；外部后处理只Linux，会跳过Windows外部脚本/配置/曲线字体准备。构建成功不等于所有功能验收；整份输出在Windows运行，已有项目配套Data/Files，相关Python功能另核对实际解释器/外部文件。当前Linux主机用Build而非Build And Run验证Windows程序。
+- 仅父/子四份记忆追加，没有安装/改代码/设置/场景/meta或Build/Play/设备操作。核对答复完成，Windows构建/实测仍未进行；文档diff/空白检查收尾。下一步补模块后实际Build并按报错最小处理；Editor检查模块/Windows64/原场景列表与Win64插件，无新增Inspector字段。
+
+## 2026-11-27：按用户纠正撤销审阅功能扩展建议
+
+- 用户要求只让现有软件在Windows运行，不新增功能。重读父/本工程AGENTS、WORKLOG/PROJECT_CONTEXT近期记录与Git状态，保留既有记忆、CAD报告/夹具及未跟踪文件。
+- 前轮审阅标记/开关、禁用设备/Python入口、新提示流程、专用窗口/示例功能建议扩大了范围，明确撤销；这些内容未实施，不需要回滚业务代码。使用目的为老师查看，但软件维持既有功能、页面和操作。
+- 后续仅核对Windows x64构建、已有MuJoCo/VHACD平台/依赖、现有脚本/字体/配置/模型资源及Windows路径/解释器/文件调用；有真实构建或运行阻碍再做最小兼容修复，并验证原有启动、导入保存、规划/仿真等功能。
+- 修改仅父/子四份记忆，原因是避免后续沿用错误范围；范围纠正完成，Windows包及目标机验收仍未完成。无运行代码/场景/Prefab/meta/设置或配置变更，无编译/Play/设备/服务操作，收尾检查diff空白。下一步从Windows构建环境/完整运行包和实际报错开始，本轮无Inspector新字段；实施时核对Win64插件与原入口场景。
+
+## 2026-11-27：确认直接选择原生 CATIA 的方案含义
+
+- 目标：答复原生catia能否导入。已读取父/本工程规则与两份记忆并核对Git；保留原有记忆修改、CAD报告/原件和其他未跟踪文件，不触及Windows审阅等任务内容。
+- 按用户最新强调，将直接选择CATPart/CATProduct作为目标；内置原生SDK解析并网格化、自动缓存GLB供现有加载链使用，不要求用户手工导出STEP。明确cadmpeg0.6.12两个样例失败仅说明该次工具未通过，不能据此否定原生输入支持；现有glTFast不是原生解析器。
+- 已核对CAD Exchanger官方CATIA→GLB页面及Unity Asset Transformer SDK格式文档。后续先用已有公开原件评估原生SDK，确认版本、装配引用、目标平台和运行时分发条件再接入口，不将厂商格式声明当本工程验收通过；无SDK申请/安装/采购。
+- 仅更新父/子WORKLOG、PROJECT_CONTEXT，说明阶段完成，实现仍未完成。无运行代码/场景/资源/设置、Git写入、设备操作或新增运行测试，收尾核对文档diff/空白。下次从原生SDK实际样例验证开始；本轮Editor无需操作，无新Inspector字段。
+
+## 2026-11-27：CATIA 转换路线失败后的建议
+
+- 用户询问后续怎么办。读取父/本工程规则/日志/上下文、Git状态，保留已有记忆、CAD报告/夹具及未跟踪文件，未改运行代码。查证官方CAD Exchanger CATIA→GLB/SDK评估及开发分发许可、Unity Asset Transformer产品页，和pycatia文档的CATIA会话/ExportData许可要求。
+- 推荐先利用学校可能已有的Windows CATIA，需能打开样例且其许可支持STEP导出；先人工真实导出测通，再评估COM/pycatia自动导出，接现有STEP→GLB→Unity。pycatia需要CATIA本体，不是免费独立解析器；是否有该环境未确认，不在当前Linux伪造验证，也不承诺已有授权涵盖所有功能。
+- 若目标终端不装CATIA仍直接选CATPart/CATProduct，则评估成熟SDK（CAD Exchanger/Unity Asset Transformer），先按正常试用条件用现有原件复测显示/完整性/尺寸/保存重开，再确认部署与交付授权，不先购买或将桌面授权当作SDK授权。仅预转换不能称独立原生导入；原生读取、CATIA依赖自动化和中间格式应如实区分。
+- 依据：https://cadexchanger.com/catia-to-glb/ 、https://cadexchanger.com/products/sdk/pricing/ 、https://unity.com/products/unity-asset-transformer-sdk 、https://pycatia.readthedocs.io/en/latest/api/pycatia/in_interfaces/document.html#pycatia.in_interfaces.document.Document.export_data 、https://pycatia.readthedocs.io/en/latest/installation.html 。
+- 本轮只更新父/子日志和上下文，建议答复完成，环境/路线待确认；无安装/许可申请/采购/导入功能实施、Unity/设备/服务或Git操作。无运行变更不复跑编译/测试，收尾文档diff空白检查。下一步确认可用CATIA与STEP导出或SDK评估条件；本轮无Inspector操作。实现时CAD转换按需调用，只检查当前动作所需数据，不阻断原GLB/普通审阅功能。
+
+## 2026-11-27：Windows 审阅版修改范围整理（只分析）
+
+- 用户要求整理需要做的修改，继续按仅供老师运行审阅、不开发/不接真实设备的范围。读取父/本工程 AGENTS、近期 WORKLOG/PROJECT_CONTEXT、Git，保留记忆、CAD 报告/夹具和原未跟踪文件。核对 ExternalRuntimeBuildPostprocessor、EditorBuildSettings/PlayerSettings、manifest、FileDialogUtility、PathTool/FileManager、Simulation、DeviceConnectionPanel/FieldPanel、Servo/Vision、ConnectCommander 离线流程、Dobot/Gateway/Lift；登录仅检索跳转和初始化调用，不读取输出账号原值。
+- 建议代码/构建调整五类：独立 REVIEW_BUILD 标记与集中开关；共用入口限制设备连接/动作和相机/Python启动、审阅不启用机器人网关，保留界面及参数审阅；修 Windows 文件选择；后处理增加审阅资源分支；审阅构建单独设可调整且适配屏幕的窗口。避免把 Windows 平台本身永久等同审阅模式。实施后提示应在动作前，不靠缺Python/连接超时才报错。
+- 已核实普通仿真默认，不自动启动视觉/电批进程；网关OnEnable自动本机监听。ConnectCommander789仍启动Python模拟服务，所以纯Unity普通仿真与“全流程验证（模拟）”必须区分；推荐无Python审阅包限制后者入口，另需完整流程体验再扩大依赖范围，不添加虚假实时数据。
+- FileDialogUtility64起Windows分支分配字节数与声明字符容量不一致、首字符未初始化，取消/失败提前返回造成未释放且全部报错；计划显式Unicode、正确容量/初始化、finally释放、CommDlgExtendedError判取消，依据微软OPENFILENAMEW/GetOpenFileNameW/CommDlgExtendedError文档。仅静态核对，未Windows运行或修改代码。
+- PlayerSettings默认1850×1015且resizableWindow=0，老师笔记本需审阅构建独立适配并验720p/1080p、125%/150%缩放。后处理目前只Linux，需准备可登录的示例项目/模型、Data/Files/碰撞侧文件、相对XML引用、必要字体和说明；示例记录明确标识。DLL已存在，属于Win64导入/依赖/实际加载检查，不重复添加/升级；当前构建机本机MuJoCo绝对包路径可解析，不是老师Player运行的必改项。
+- 仅修改父/子四份记忆，清单已整理；运行脚本/资源/场景/Prefab/meta/设置/包和现场配置未改，未构建、Play、启动服务/设备或Git提交。无运行变更不跑编译测试，收尾文档diff/空白检查。下一步按五类实施后目标机验登录、管理预览/编辑、保存重开、规划/普通仿真、记录/导出及退出；Editor到实施阶段检查Win64插件/三正式场景/窗口，本轮无新Inspector绑定。
+
+## 2026-11-27：公开 CATPart 原生模型实际测试，当前转换器未通过
+
+- 用户要求自己寻找CATIA模型测试。重读父/本工程规则/记忆及Git/加载代码，保留前文档、Windows任务记录和未跟踪文件。经GitHub只读接口及NIST模型目录找到sheetd/BatchProcess的SS_PL_8x6x0.5_B.CATPart、NIST FTC07原生CATPart/同设计公开STEP，下载核对V5_CFV2文件头、来源SHA及板件Git blob哈希，保留许可和来源；不依赖用户再提供公共样例。
+- 新开源cadmpeg可读CATIA，固定官方发行0.6.12+9d7592c64b11，发布包SHA核对。Linux二进制需要glibc2.35，宿主2.31；从Ubuntu官方索引取libc6 2.35-0ubuntu3.18，核对SHA后仅解压到/tmp/wulaoshi-catia-native-20261127/runtime并私有加载，不安装/替换系统库。没有安装脚本、注册账号/取得商业许可或上传生产文件。
+- 默认inspect/convert两份CATPart均退出0且输出STEP，无allow-errors。独立OCP核对板件只有20边、0面/0实体；NIST转换STEP文本302个ADVANCED_FACE，但实际只恢复22面/0实体，公开对应STEP为306面/1实体。板件边界图未输出、复杂件边/面丢失已由报告/实际读取确认；不把容器成功/文件存在/退出码作为完整模型验收，也不因未保留全部参数历史/PMI禁止普通显示。
+- 板件STEP继续导GLB函数true，实际仅264字节、0mesh；同版本隔离Unity/glTFast复核CATPart直读false，转换GLB加载/实例化true、1场景、0MeshFilter/顶点，状态IMPORT_NOT_USABLE。诊断JSON/日志已写出，随后退出等待超过120s被外层timeout终止（124），不记正常退出或原生通过；等待原因未定位，不泛化主工程。在线备用网页客户端请求403，未进行其转换，不算另一个转换器的结果。未Play、设备/服务/生产库操作。
+- 新增tests/CadImportFixtures/native原始2份CATPart、参考STEP、MIT许可、sources.json和README；新增.codex/CATIA_NATIVE_TEST_2026-11-27.md，更新前中间转换报告的后续状态和父/子WORKLOG/PROJECT_CONTEXT。固定工具/运行库/转换输出/完整日志留/tmp，运行代码/场景/Prefab/meta/Packages/ProjectSettings/设备JSON及Git HEAD/索引保持；最终核对证据/哈希/范围和空白。
+- 找样例及实际测试完成，本次工具版本/两个样例未通过，原生功能仍未实施，不能泛化成所有开源工具都不可用。后续换完整转换器/SDK后用已存样例复测显示/完整性/尺寸/方向/保存重开，再接ModelImport及两个入口；CATProduct、Windows及老师实际文件未覆盖。无需Inspector操作，未提交推送；87/110项仍仅为前STEP中间链路。
+
+## 2026-11-27：收窄 Windows 为老师审阅运行包
+
+- 目标：按用户澄清纠正交付范围，Windows 仅供老师查看软件并提修改意见，不承担开发。读取父/本工程 AGENTS、WORKLOG、PROJECT_CONTEXT 近期记录，检查 Git；已有两份记忆、CAD 验证报告及原未跟踪文件保持。
+- 推荐完整 Windows x64 运行包并带示例项目/模型，老师解压运行即可审阅界面和可离线体验的流程；不要求安装 Unity/Visual Studio 或配置真实设备、整套视觉/拧紧 Python。设备相关页面保留审阅价值，无设备不能验证真实动作或用假数据宣称实测。
+- 仅更新父/子四份记忆，避免后续按 Windows 开发/整套硬件迁移扩大任务；没有改运行源码/场景/Prefab/meta/设置/配置，未打包、启动服务或连接设备。用途记录完成，Windows 构建与目标机验证未开始；收尾核对文档 diff/空白，因无代码改动不运行编译测试。
+- 下一步准备审阅包并验证登录、管理编辑/预览、保存重开、规划/仿真、记录页面和中文/缩放，原生库依赖由打包端核对；本轮无 Inspector 新字段或需用户执行的 Unity 操作。
+
+## 2026-11-27：验证 STEP 转 GLB 与现有 Unity 后续链路
+
+- 用户同意先验证。读取父/本工程规则/日志/上下文、ModelImport/ModelMouseInteraction、FileManager/PathTool/GlbModel及glTFast包实现；保留上一轮文档与未跟踪文件，HEAD3080449不动。收尾另一任务新增Windows核对条目，原样保留，本轮只验证Linux。工程、/tmp、Downloads未发现可用CATIA样例，未找到已装可用CAD工具，已异步请求实际样例路径。
+- /tmp/wulaoshi-catia-validation-20261127隔离下载官方PyPI OCP7.7.0 wheel并SHA校验，不安装系统Python。首次沙盒网络失败后只授权下载；系统Python3.8匹配manylinux2_31，7.7.2对应cp38包为manylinux2_35。无商业SDK/账号/许可操作。
+- 自建100×60×20mm红色单件及底座＋两个蓝色立柱的装配，输出STEP后由新XCAF文档重新读取/网格化/导GLB，最终87项转换检查通过。明确mm→m及Z-up→Y-up，检查结构/三角形/尺寸/颜色/层级/实例。数据不是CATIA原生或老师实际导出的STEP，后半段通过不等于原生格式已支持。
+- 隔离Unity2022.3.62f2c1/glTFast6.14.1与已有包，原样复制4份生产FileManager/PathTool/GlbModel/ModelMouseInteraction，最终110项通过、进程0、无C#编译错。检查glTFast实际加载/尺寸/轴向/层级/位置/材质、网格可创建Collider、生产预览重置、Files复制/XML相对路径重开/节点路径稳定及中文空格路径。非Play/nographics，无画面/完整管理交互/生产碰撞编辑恢复或Windows验收。
+- 实际发现默认单位正确但轴向未转换；真实ResetModelTransform会清根旋转，将直接旋转根的100×20×60方向变回100×60×20。试验GLB增加零旋转外层CadImportRoot后，坐标修正层不被清除；最终110项包含反例与修正后检查。相同立柱几何/位置正确但mesh未复用；Gamma材质按实际glTFast转换验证。只改临时转换/测试，不改主工程导入。
+- 临时老OCP绑定接口按实际适配，材质断言按Gamma纠正，复制UGUI测试依赖Audio/Physics2D仅补临时manifest；以最终conversion-result.json及unity-result.json/日志为准，110项结果替代早先96项。所有本轮Unity/下载进程已退出，未启动现场服务或设备。
+- 新增.codex/CATIA_IMPORT_VALIDATION_2026-11-27.md，更新父/子日志/上下文；运行源码/场景/Prefab/meta/设置/配置/原件与Git HEAD/索引保持，4份生产源哈希保持。证据、脚本、STEP与最终GLB在上述/tmp；最后检查文档diff/空白，不提交推送。已知几何中间链路验证完成，原生解析/真实样例/完整功能接入未完成。
+- 下一步需真实CATPart、完整CATProduct/引用零件和CATIA版本；允许中间格式亦需实际CATIA导出STEP。可先手动导入最终known_part.glb/known_assembly.glb看外观，无新增Inspector字段。选适配SDK/许可并验证真实样例后再接ModelImport/两个入口及碰撞编辑保存重开；Windows另按专门记录构建验收。
+
+## 2026-11-27：Windows 使用与部署可行性核对（未实施迁移）
+
+- 目标：回答老师在 Windows 使用本系统的注意事项。读取父/本工程规则和两份记忆的当前/相关历史记录，核对 Git；保留已有两份记忆改动及未跟踪 `pace=cr-at-eol diff --cached --checkq`。读取 ProjectVersion、manifest/lock、MuJoCo 本机包/绑定、DLL/SO/meta、ExternalRuntimeBuildPostprocessor、PathTool、FileDialogUtility、XmlConfigTool、OperationLogTool、RunRecorder、StepDetailPanel、FieldCommissioningSettings、ServoTighteningController、VisionImageReceiver、RealRobotFollower 及 Python 入口。
+- 已确认 Unity 2022.3.62f2c1，MuJoCo 包依赖 Linux 绝对路径；Assets/mujoco.dll 为 Windows x86_64，静态字符串 3.3.7，与当前本机包及绑定 337 一致，Windows VHACD DLL 也已存在。因此重点是包可移植性、插件平台配置和实际加载，不能误报 Windows DLL 缺失；不替换或升级库。
+- Python 默认 /usr/bin/python3，视觉虚拟环境默认 vision_env/bin/python，Windows 需实际 python.exe。后处理只接受 StandaloneLinux64，Windows 会跳过外部脚本、compliance_config.json、可选视觉模型及中文字体复制；要单独准备交付。文件选择与 PathTool 已有 Windows 分支。
+- 推荐仿真用户使用完整 Windows x64 Player，开发用户另用匹配 Editor/修复 MuJoCo 包位置；程序目录 Data/Files 等需可写，persistentDataPath 中的现场 JSON/报告/档案另行迁移。纯仿真不要求相机/电批完整环境；视觉和实物联动再核对 SDK、Python 依赖、端点/防火墙及既有互锁，保持真实动作安全开关。
+- 修改仅父/子四份记忆，说明为什么 Windows 不能只拷 Linux 包或直接搬开发目录；未改运行代码、meta、场景、Prefab、设置、包引用或现场配置，未启动服务/设备、打包、暂存/提交。静态文件/二进制类型/版本字符串及官方 MuJoCo 3.3.7 Unity 插件、Unity 2022.3 Windows 构建文档核对完成，未做 Windows 加载、编译或 GUI/实机验证。
+- 当前建议答复完成，Windows 移植与验收仍未实施。下一步准备独立 Windows 包并验导入 GLB、保存重开、碰撞/规划、仿真、历史/ZIP与目标机缩放；Editor 检查 MuJoCo/VHACD 插件 Windows x86_64 平台、包位置和 LoginScene→MainScene→RunScene，纯仿真不启用真实设备/反馈跟随，无本轮新增 Inspector 字段。
+
+## 2026-11-27：分析 CATIA 原生模型导入方案
+
+- 目标：用户询问模型需要支持 CATIA 时的改造思路；先分析，不实施。重读父/本工程规则、日志和上下文，查看Git，读取ModelImport、JointEdit、SceneEdit、GlbModel、PathTool、manifest及相关路径/保存引用。当前HEAD已为用户提交的3080449，本地新标签/同名origin跟踪分支一致；本轮未远端复核。开始仅有未跟踪 `pace=cr-at-eol diff --cached --checkq`，保持不动。
+- 当前加载器glTFast 6.14.1；基类对话框GLB/glTF，接头/场景派生页均显式只允许GLB。保存复制modelFilePath到Files并持久化相对路径，碰撞恢复依赖文件/节点层级，替换模型也直接使用glTFast。因此新增CATIA文件后缀必须配套真实CAD转换器，不能直接将原生文件交给既有加载方法。
+- 查询官方依据：Unity Asset Transformer SDK产品页 https://unity.com/products/unity-asset-transformer-sdk 、格式表 https://docs.unity.com/en-us/asset-transformer-sdk/2025.7/manual/functions/import-export 、导出建议 https://docs.unity.com/en-us/asset-transformer-sdk/2026.5/manual/sdktips/export-guidelines ；CAD Exchanger CATIA→GLB https://cadexchanger.com/catia-to-glb/ 及SDK授权 https://cadexchanger.com/products/sdk/pricing/ ；CAD Assistant https://opencascade.com/products/cad-assistant/ 。2026.5/2026.6 IO页面本轮访问失败，不以旧表推断最新版本上限或实际Ubuntu兼容。
+- 推荐架构：CATPart/CATProduct等经本机独立转换进程输出GLB，Unity继续现有加载/预览/保存；商业SDK仅为候选，未选型采购或安装。若允许CATIA端先导出STEP，先采用离线转换成GLB的过渡路径；该路径不算直接读取CATIA原生格式。通过异步问题澄清老师要求，不能把等待答复当作同意某路线。
+- 预计最小改动是ModelImport接转换、JointEdit/SceneEdit同步入口校验、GlbModel可选来源字段及转换辅助工具；旧XML/旧GLB继续兼容。转换成功再写入模型记录，输出GLB入项目Files，来源另记；保留装配层级/名称/实例变换、统一单位/轴向及合适三角化精度，避免破坏碰撞引用。转换器缺失/无许可仅报当前CAD导入不可用，不影响其他功能。GLB只承载运行网格，不将参数历史/精确曲面处理宣称已实现。
+- 本轮只更新父/子WORKLOG和PROJECT_CONTEXT四份文档；源码/场景/Prefab/meta/设置/真实配置及Git索引保持，无Unity/设备/服务/网络上传操作。分析阶段完成、实现未开始，无新增编译/运行测试；最终git diff范围/空白核对。下一步需要具体CATIA后缀/版本和单件、带引用完整装配样例，先做转换验证再接入；Editor当前无需操作，实施后验尺寸/层级/颜色、保存重开、碰撞/替换及旧GLB。
+
 ## 2026-11-27：新 UI 与 V4 装配版本 GitHub 备份教学
 
 - 目标：用户要求先上传一版并继续逐条讲解命令，由用户亲自操作。重读父/本工程 AGENTS、WORKLOG、PROJECT_CONTEXT、PUBLISH_2026-11-12 和 Git 忽略规则，核对分支/日志/标签/工作区/暂存区及 GitHub 引用；不覆盖现有 UI/连接快捷按钮/V4 改动。
@@ -4733,3 +5017,13 @@
 - 实际渲染1920×1080/1280×720列表/末页/空状态/详情/窄视口；已目视确认整体样式和字段。初次临时fixture把float参数写成字符串导致测试脚本编译失败，修正后通过。uGUI包源码明确非Play总显示滚动条，帮助器显式驱动布局/ContentSizeFitter并按运行时bounds规则呈现显隐，生产仅配置AutoHide；不把这种预览写成完整Play/真实ZIP验收。最终日志/tmp/wulaoshi-history-ui-20261112/final.log，退出0。
 - 核对：与本阶段起点相比，仅4个既有运行时C#及1个Editor验证改动、新增布局脚本/meta，另更新父/子日志/上下文和移植说明。MainScene/Prefab/既有meta、RunRecorder/数据库结构、控制/规划/RunScene、Packages/ProjectSettings/ExternalCode保持，git空白与资源GUID检查通过。未暂存/提交/推送/打包。
 - 当前两页样式修改及隔离检查完成。用户需停止Play、等待编译后重进项目→运行记录；手验三筛选、翻页、空列表、详情长说明/滚动和返回；有效数据档案的打开目录/ZIP仍按原流程现场检查。无需Inspector调整或重新配置设备；下一步据真实画面反馈小范围修订，再按用户手动Git流程提交。
+
+
+## 2026-11-27：公司名称统一为XX公司
+
+- 目标：按用户明确更正，清理项目记忆中的旧公司称谓，以XX公司作为今后统一名称。
+- 读取父/主工程AGENTS、WORKLOG、PROJECT_CONTEXT、Git状态和当前手册生成工具；扫描全部项目.codex记忆。开始已有主工程CAD/Windows分析记录和未跟踪文件，本轮完整保留。
+- 修改根WORKLOG/PROJECT_CONTEXT中的5处历史引用，改为中性材料描述，避免指向不存在的更名路径；父/主工程PROJECT_CONTEXT均新增优先名称约定，并在两份WORKLOG记录本次更正。未修改或更名用户原始参考文件。
+- 同步当前交付手册封面公司文字为XX公司，生成器显式使用XX公司，配套审阅说明和核对记录使用中性参考名称；从现有Word最小替换而非重生成正文，之后同步PDF。
+- 验证通过：所有项目.codex旧中文公司称谓为0处，Word/PDF封面仅显示XX公司，生成器后续封面规则一致，PDF仍为29页；1611份已跟踪业务文件及原版式参考哈希保持。无需Unity编译、Play或Editor/Inspector检查，未连接设备或修改软件控制。
+- 本次名称更正完成；后续以XX公司续写和审阅手册，具体内容仍按已完成前三章、四至七章框架继续，无新增功能问题。

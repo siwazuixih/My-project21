@@ -14,6 +14,7 @@ public partial class DobotController
 {
     [Header("外部算法统一入口（本机）")]
     [SerializeField] private int robotGatewayPort = 19120;
+    public int VisionGatewayPort => !gatewayClosing && robotListener?.Server?.IsBound == true ? robotGatewayPort : 0;
     [SerializeField] private bool allowExternalRealMotion = false;
     [SerializeField] private int contactTool = 1;
     [SerializeField] private float maxRelativeStepMm = 5f;
@@ -59,13 +60,17 @@ public partial class DobotController
     [Serializable] private sealed class RobotReply
     {
         public string id, token, error, result, contact_profile;
-        public bool ok, simulated;
+        public bool ok, simulated, strict_photo_hold;
+        public long photo_generation;
         public int mode, robot_error, collision;
         public int six_force_online, user, tool;
         public ulong command_id, robot_timestamp_ms;
         public long sequence;
         public double age_s, timestamp_s;
         public double[] pose, force, joints, values;
+        public double[] flange, tcp_pose, tool4;
+        public long connection_generation, hold_generation;
+        public int epoch;
         public string benchmark_schema, robot_endpoint;
         public double gateway_processing_ms, dashboard_exchange_ms, dashboard_gate_ms, dashboard_transport_ms;
     }
@@ -131,7 +136,7 @@ public partial class DobotController
                     string line = await read;
                     if (line == null) break;
                     RobotRequest request = JsonUtility.FromJson<RobotRequest>(line);
-                    bool trace = request != null && request.op != "status" && request.op != "latency_echo" && request.op != "latency_query";
+                    bool trace = request != null && request.op != "status" && request.op != "vision_pose" && request.op != "vision_pose_configured" && request.op != "vision_photo_pose" && request.op != "latency_echo" && request.op != "latency_query";
                     var traceTimer = System.Diagnostics.Stopwatch.StartNew();
                     string traceMode = request?.op == "acquire"
                         ? (request.simulate ? "SIM_REQUEST" : "REAL_REQUEST")
@@ -207,8 +212,67 @@ public partial class DobotController
             }
         }
     }
+    private RobotReply VisionHoldSample(bool requireEndpoint = true, bool photograph = false, double? alignmentLimit = null)
+    {
+        if (!IsDashboardConnected || ExternalControlActive || motionBusy)
+            throw new InvalidOperationException("未连接真实机械臂或控制通道被占用");
+        if (FieldWorkflowActive && requireEndpoint) RequireFieldTrajectoryHold();
+        lock (feedbackLock)
+        {
+            if (alignmentLimit.HasValue && alignmentLimit.Value != alignmentHoldSpeed)
+                throw new InvalidOperationException("视觉静止阈值已变更，请重开视觉窗口并重拍");
+            bool alignment = photograph || alignmentLimit.HasValue;
+            double limit = alignment ? alignmentHoldSpeed : .01;
+            var s = CopyRobotState();
+            string reason = null;
+            if (s.simulated || s.sequence <= 0) reason = "缺少真实反馈帧";
+            else if (!(s.age_s >= 0 && s.age_s <= .25)) reason = "反馈时间超出 0～0.25 s";
+            else if (s.mode != 4 && s.mode != 5) reason = "机械臂模式不满足拍摄条件";
+            else if (s.robot_error != 0) reason = "机械臂报警";
+            else if (s.collision != 0) reason = "碰撞标志有效";
+            else if (photograph && !PhotoWindowReady)
+                reason = "拍照等待连续有效反馈，六轴位置跨度须持续 0.5 秒不超过 0.001°";
+            else
+            {
+                int axis = Array.FindIndex(protocolJointSpeeds, v => !Finite(v) || Math.Abs(v) > limit);
+                s.strict_photo_hold = axis < 0;
+                if (!photograph && axis >= 0) reason = $"J{axis + 1} 速度无效或超出 ±{limit}°/s";
+            }
+            if (reason != null)
+                throw new InvalidOperationException($"{reason}。seq={s.sequence} age_s={Number(s.age_s)} mode={s.mode} " +
+                    $"error={s.robot_error} collision={s.collision} QDActual_deg_s=[{Numbers(protocolJointSpeeds)}]");
+            s.connection_generation = dashboardConnectionGeneration;
+            s.epoch = commandEpoch;
+            s.hold_generation = alignment ? alignmentHoldGeneration : visionHoldGeneration;
+            s.photo_generation = photoGeneration;
+            return s;
+        }
+    }
+
+    private async Task<RobotReply> ReadVisionPoseAsync(int tcp = 4, bool photograph = false)
+    {
+        if (tcp < 0 || tcp > 50) throw new ArgumentException("视觉 TCP 编号无效");
+        var initial = VisionHoldSample(photograph: photograph);
+        var flange = ParseValues(await ExchangeDashboardAsync("GetPose(user=0,tool=0)", FieldWorkflowActive));
+        var tcpPose = ParseValues(await ExchangeDashboardAsync($"GetPose(user=0,tool={tcp})", FieldWorkflowActive));
+        var final = VisionHoldSample(photograph: photograph);
+        final.strict_photo_hold &= initial.strict_photo_hold && initial.hold_generation == final.hold_generation;
+        if (initial.command_id != final.command_id || initial.epoch != final.epoch ||
+            initial.connection_generation != final.connection_generation ||
+            (photograph ? initial.photo_generation != final.photo_generation : initial.hold_generation != final.hold_generation) ||
+            initial.tool != final.tool || initial.user != final.user)
+            throw new InvalidOperationException("读取视觉位姿期间机器人状态变化");
+        final.flange = flange;
+        final.tcp_pose = tcpPose;
+        if (tcp == 4) final.tool4 = tcpPose;
+        return final;
+    }
+
     private async Task<RobotReply> HandleRobotRequestAsync(TcpClient client, RobotRequest r)
     {
+        if (r.op == "vision_photo_pose") return await ReadVisionPoseAsync(r.tool, photograph: true);
+        if (r.op == "vision_pose_configured") return await ReadVisionPoseAsync(r.tool);
+        if (r.op == "vision_pose") return await ReadVisionPoseAsync();
         if (r.op == "contact_probe")
         {
             if (FieldWorkflowActive || ExternalControlActive || motionBusy) throw new InvalidOperationException("接触复核要求先结束机械臂流程");
@@ -495,18 +559,19 @@ public partial class DobotController
     }
     private int stopDiagnosticId;
     private string StopDiagnostic(out RobotReply state, long previousSequence, out bool stopped)
-        => StopDiagnostic(out state, previousSequence, out stopped, out _, out _);
-    private string StopDiagnostic(out RobotReply state, long previousSequence, out bool stopped, out string[] reasons, out double[] speeds)
+        => StopDiagnostic(out state, previousSequence, out stopped, out _, out _, 0.01);
+    private string StopDiagnostic(out RobotReply state, long previousSequence, out bool stopped, out string[] reasons, out double[] speeds, double speedLimit)
     {
         ulong stamp;
         // 状态与速度来自同一个锁内快照，避免比较两帧数据。
         lock (feedbackLock)
         {
             state = CopyRobotState();
+            state.photo_generation = photoGeneration;
             speeds = (double[])protocolJointSpeeds.Clone();
             stamp = robotTimestamp;
         }
-        stopped = !Array.Exists(speeds, v => !Finite(v) || Math.Abs(v) > 0.01);
+        stopped = !Array.Exists(speeds, v => !Finite(v) || Math.Abs(v) > speedLimit);
         var failed = new System.Collections.Generic.List<string>();
         if (state.sequence <= previousSequence) failed.Add("no_new_frame");
         if (!(state.age_s <= 0.25)) failed.Add("feedback_age");
@@ -514,20 +579,24 @@ public partial class DobotController
         if (state.robot_error != 0) failed.Add("robot_error");
         if (state.collision != 0) failed.Add("collision");
         for (int i = 0; i < speeds.Length; i++)
-            if (!Finite(speeds[i]) || Math.Abs(speeds[i]) > 0.01) failed.Add("J" + (i + 1) + "_speed");
+            if (!Finite(speeds[i]) || Math.Abs(speeds[i]) > speedLimit) failed.Add("J" + (i + 1) + "_speed");
         reasons = failed.ToArray();
         return $"seq={state.sequence} robot_timestamp_ms={stamp} age_s={Number(state.age_s)} mode={state.mode} error={state.robot_error} collision={state.collision} command_id={state.command_id} joints_deg=[{Numbers(state.joints)}] QDActual_raw=[{Numbers(speeds)}] failed=[{string.Join(",", failed)}]";
     }
-    private async Task StopOwnedRobotAsync()
+    private async Task StopOwnedRobotAsync(double speedLimit = 0.01)
     {
+        if (!(speedLimit >= 0.01 && speedLimit <= 0.15))
+            throw new ArgumentOutOfRangeException("contactRecoveryStopSpeedDegS", "接触复核速度阈值须在 0.01 至 0.15 °/s 范围内");
+        bool recoveryWindow = speedLimit > 0.01;
         if (ownerSimulation && ExternalControlActive) return;
         int traceId = Interlocked.Increment(ref stopDiagnosticId);
         var timer = System.Diagnostics.Stopwatch.StartNew();
-        string before = StopDiagnostic(out _, -1, out _);
+        string before = StopDiagnostic(out _, -1, out _, out _, out _, speedLimit);
         bool positionPolicy = OriginalContactTimingActive || (VendorContactTimingActive && ExternalControlActive);
         Debug.Log($"[StopTrace#{traceId}][FEEDBACK_BEGIN] {FeedbackDiagnosticCounters()}");
-        Debug.Log($"[StopTrace#{traceId}][REQUEST] utc={DateTime.UtcNow:O} command=Stop() {before} policy=age<=0.25,abs(QDActual)<=0.01,mode=5,error=0,collision=0,3_new_samples; 软件阈值非API完成判据");
-        if (positionPolicy) Debug.Log($"[StopTrace#{traceId}][POLICY_OVERRIDE] 接触原算法节奏：QDActual仅诊断；新鲜空闲无报警+六轴位置跨度<=0.001deg持续0.5s且至少3个新样本。非硬件安全停止证明");
+        Debug.Log($"[StopTrace#{traceId}][REQUEST] utc={DateTime.UtcNow:O} command=Stop() {before} policy=age<=0.25,abs(QDActual)<={Number(speedLimit)},mode=5,error=0,collision=0,3_new_samples; 软件阈值非API完成判据");
+        if (recoveryWindow) Debug.Log($"[StopTrace#{traceId}][CONTACT_RECOVERY] speed_limit_deg_s={Number(speedLimit)} position_span_deg<=0.001 window_s>=0.5");
+        else if (positionPolicy) Debug.Log($"[StopTrace#{traceId}][POLICY_OVERRIDE] 接触原算法节奏：QDActual仅诊断；新鲜空闲无报警+六轴位置跨度<=0.001deg持续0.5s且至少3个新样本。非硬件安全停止证明");
         try
         {
             string reply = await ExchangeDashboardAsync("Stop()", true, traceId);
@@ -547,12 +616,13 @@ public partial class DobotController
         string Summary() => $"no_new_polls={noNewPolls} max_stable={maxStable} peak_abs_QDActual={Number(peakSpeed)} nonfinite_speed_values={nonFiniteSpeeds} max_age_s={Number(maxAge)} new_sample_failures=[{string.Join(",", System.Linq.Enumerable.Select(reasonCounts, p => p.Key + "=" + p.Value))}] {FeedbackDiagnosticCounters()}";
         string last = "";
         double nextLog = 0;
+        long recoveryGeneration = -1;
         double positionSince = -1;
         double[] low = null, high = null;
         for (int i = 0; i < 50; i++)
         {
-            last = StopDiagnostic(out var state, afterAck, out bool stopped, out var reasons, out var speeds);
-            if (positionPolicy && (state.age_s < 0 || state.age_s > 0.25))
+            last = StopDiagnostic(out var state, afterAck, out bool stopped, out var reasons, out var speeds, speedLimit);
+            if ((positionPolicy || recoveryWindow) && !(state.age_s >= 0 && state.age_s <= 0.25))
             { positionSince = -1; stableFrames = 0; }
             maxAge = Math.Max(maxAge, state.age_s);
             if (state.sequence > afterAck)
@@ -564,7 +634,22 @@ public partial class DobotController
                 afterAck = state.sequence;
                 observedSamples++;
                 bool valid = state.age_s >= 0 && state.age_s <= 0.25 && state.mode == 5 && state.robot_error == 0 && state.collision == 0;
-                if (positionPolicy)
+                if (recoveryWindow)
+                {
+                    // 反馈解析器逐帧检查六轴位置跨度、时间连续性、模式、命令和连接。
+                    if (recoveryGeneration != state.photo_generation)
+                    {
+                        recoveryGeneration = state.photo_generation;
+                        stableFrames = 0;
+                    }
+                    if (valid && stopped)
+                    {
+                        if (stableFrames == 0) positionSince = timer.Elapsed.TotalSeconds;
+                        stableFrames++;
+                    }
+                    else { positionSince = -1; stableFrames = 0; }
+                }
+                else if (positionPolicy)
                 {
                     valid &= state.joints != null && state.joints.Length == 6 && !Array.Exists(state.joints, v => !Finite(v));
                     if (!valid) { positionSince = -1; stableFrames = 0; }
@@ -587,15 +672,17 @@ public partial class DobotController
                 else stableFrames = valid && stopped ? stableFrames + 1 : 0;
                 if (stableFrames == 0) badSamples++;
                 maxStable = Math.Max(maxStable, stableFrames);
-                if (stableFrames >= 3 && (!positionPolicy || timer.Elapsed.TotalSeconds - positionSince >= 0.5))
+                if (stableFrames >= 3 && (!(positionPolicy || recoveryWindow) || timer.Elapsed.TotalSeconds - positionSince >= 0.5))
                 {
-                    if (positionPolicy) last += $" position_window_s={Number(timer.Elapsed.TotalSeconds - positionSince)} position_samples={stableFrames} QDActual_failed_is_diagnostic_only=true";
+                    if (recoveryWindow) last += $" recovery_window_s={Number(timer.Elapsed.TotalSeconds - positionSince)}";
+                    else if (positionPolicy) last += $" position_window_s={Number(timer.Elapsed.TotalSeconds - positionSince)} position_samples={stableFrames} QDActual_failed_is_diagnostic_only=true";
                     Debug.Log($"[StopTrace#{traceId}][PASS] observed={observedSamples} bad={badSamples} stable={stableFrames}/3 elapsed_ms={Number(timer.Elapsed.TotalMilliseconds)} {last} {Summary()}");
                     return;
                 }
             }
             else noNewPolls++;
-            if (positionPolicy) last += $" position_window_s={Number(positionSince < 0 ? 0 : timer.Elapsed.TotalSeconds - positionSince)} position_samples={stableFrames} QDActual_failed_is_diagnostic_only=true";
+            if (recoveryWindow) last += $" recovery_window_s={Number(positionSince < 0 ? 0 : timer.Elapsed.TotalSeconds - positionSince)} position_generation={state.photo_generation}";
+            else if (positionPolicy) last += $" position_window_s={Number(positionSince < 0 ? 0 : timer.Elapsed.TotalSeconds - positionSince)} position_samples={stableFrames} QDActual_failed_is_diagnostic_only=true";
             if (timer.Elapsed.TotalSeconds >= nextLog)
             {
                 Debug.Log($"[StopTrace#{traceId}][WAIT] observed={observedSamples} bad={badSamples} stable={stableFrames}/3 {last}");
@@ -691,7 +778,7 @@ public partial class DobotController
         public string writeBegin = "not_started", writeEnd = "not_completed", replyEnd = "not_received";
         public double gateWaitMs, transportMs, exchangeMs;
     }
-    private async Task<string> ExchangeDashboardAsync(string command, bool external, int stopTraceId = 0, DashboardTiming latencyTiming = null)
+    private async Task<string> ExchangeDashboardAsync(string command, bool external, int stopTraceId = 0, DashboardTiming latencyTiming = null, Action beforeWrite = null)
     {
         int epoch = commandEpoch;
         var timing = latencyTiming ?? (stopTraceId == 0 ? null : new DashboardTiming());
@@ -703,6 +790,7 @@ public partial class DobotController
             dashboardConnectionGeneration,command,"joint:deg; pose:mm,deg; speed:% unless explicit ServoP parameters; User/Tool as command/feedback",ensureManual:command!="Stop()");
         try
         {
+            beforeWrite?.Invoke();
             if (external && command != "Stop()" && (stopLatched || epoch != commandEpoch)) throw new Exception("当前阶段已停止");
             if (!external && (ExternalControlActive || FieldWorkflowActive || epoch != commandEpoch) && command != "Stop()") throw new Exception("当前阶段不允许普通运动指令");
             if (networkStream == null || tcpClient == null || !tcpClient.Connected) throw new IOException("机械臂未连接");

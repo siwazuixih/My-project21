@@ -1,5 +1,138 @@
 # Project Context
 
+### 2026-12-17 现场改用交付的 standalone 直接目标
+
+本条取代下文关于视觉扳手朝向、逼近点和 Tool 0 复拍的旧描述。现场 LiveCapture 用交付的 detect_object_pose_mecheye_live_standalone.build_entries 直接计算，沿用 multiple target.py 的掩码中值、User 0 法兰手眼、拍后 TCP 姿态及最后一帧 target_tcp_pose_base。Tool 4 默认使用原脚本单点补偿，mecheye.disableCompensation=true 可关闭，其他 TCP 自动关闭。base_mm 是补偿前实测值。旧几何配置和默认 30 mm 回退不再生效。离线回放保留原 ObjectDetector，不用于比对现场精度。原脚本不控制设备，Unity 仍独占运动与 V4，直达目标能否作为卡入起点须另外核定。
+
+### 2026-12-17 视觉执行与恢复边界
+
+完整 RunScene 的单独视觉对位在一次 MovJ 验证后收尾。mecheye.useInPlannedRun 默认关闭，关闭时正式开始走人工跳过，面板 ③／④走真实 J1/J2 偏移。开启后各目标粗定位再拍，确认到位后单独确认进入 V4。默认视觉 Tool 4 的逼近点与 V4 Tool 1 的 +X 卡入起点之间没有自动过渡。三帧稳定和有效深度不能证明目标身份，参考点仅随测量保存。motion_handoff 只说明窗口交接，核对命令回执、VISION_REACHED 和收尾结果。
+
+拍照与下发前保持、人工接触复核、普通启动与收尾停止、V4 接手保持分别判断。提高前两项不改变后两项。停止后本机流程锁与未解除接触记录有不同的复核入口。详见同目录 VISION_AND_WORKFLOW_REVIEW_2026-12-17.md，所列建议尚未实施。
+
+### 2026-12-11 人工接触复核
+
+完整 RunScene 的现场参数中，顶层 contactRecoveryStopSpeedDegS 仅传给人工解除接触复核的初次 Stop 和收尾 Stop。默认 0.01 °/s；提高后，速度合格还需反馈层逐帧位置窗口的代次保持至少 0.5 秒。Player 日志 CONTACT_RECOVERY 记录本次实际阈值。拍照、普通 Stop 和启动前停止确认分别沿用原策略。
+
+### 2026-12-11 Linux 普通 Build 复用已有视觉目录
+
+- 此次更新替代前次每包携带视觉运行时的做法。Linux 四场景完整软件的自有适配脚本始终来自新包。模型、厂商模块、五组样本、默认标定和视觉 Python 从现有 ExternalCode 读取；可显式设置 MECHEYE_EXTERNAL_CODE，或由同级及 ~/software 下的已知现场目录发现。日志记录 resources 与 python，导出至空目录以免旧文件被重复压缩。
+- mecheye.alignmentHoldSpeedDegS 是视觉对位专用六轴反馈速度阈值 (°/s)，默认 0.01，取值大于 0 且不超过 1。打开现场预览时应用，变更递增独立状态代次，旧照片不能提交运动；拍摄前后、连续反馈及下发前均核对。V4 交接及 Stop 的判据独立。
+
+### 2026-12-11 从原工程导出完整 Linux 软件
+
+- RunScene 的 VisionImageReceiver 在运行界面“视觉预览”里打开梅卡曼德面板，沿用当前项目的 MissionController 和 Dobot。项目内 ExternalCode/MechEye-runtime-linux-x86_64.tar.gz 是离线依赖，随本地工程迁移。普通 Linux x64 Build 将其解压到输出 ExternalCode 下同名目录，现场和回放默认选择其中的 bin/python。该大文件已在本地准备，Git 忽略。
+- 现场需求是沿用完整系统的运行界面与项目数据。只读测量按当前步骤校验：对位几何参数不合规时记录 alignment_config，保留可计算的测量值，返回 invalid_config，不生成运动目标。现场实机执行继续使用原有运动参数校验。
+
+### 2026-12-11 只读拍照与机械臂运动条件
+
+- 现场三帧使用 Unity 网关的 vision_photo_pose 在每帧前后读取法兰和配置 TCP 的基座位姿。连续位置窗口基于有效控制器反馈，至少 0.5 秒、3 次采样，每轴极差上限 0.001°。窗口标识 photo_generation 随状态变化、时序中断、累计角度超限等失效。只读基座结果可独立保存。
+- strict_photo_hold 和原有 hold_generation 用于核对从首帧到末帧的严格运动速度条件；条件失效时 Python 响应移除 motion，界面提示仅测量。严格的运动前检查及现场配置仍需单独通过。现场安装和日志位置见工程根目录《梅卡曼德现场联调操作》。
+
+### 2026-12-11 视觉反馈诊断
+
+- 主工程的 Dobot 网关在视觉位姿读取被静止条件拒绝时，将具体条件和同一时刻的 seq、age_s、mode、error、collision、六轴 QDActual_deg_s 通过已有错误字段返回。更新后的 Player 会在 MechEyeDiagnostics 的 inference 行记录这些值。旧现场版 1.16 的通用提示仅能定位到反馈检查；历史运行数据如已记录，可在 RunData 或 CommissioningReports 下的 robot-feedback*.csv 按 UTC 时间对照。
+
+### 2026-12-11 Linux 现场视觉 Python 可离线部署
+
+- 父目录的 MechEye-runtime-linux-x86_64.tar.gz 提供实测的独立 CPU 推理环境和现场 Python SDK。解压运行“启用视觉环境.sh”，传入目标工程或 Player 的 ExternalCode 路径。脚本自检真实样本后补齐缺失的本地环境入口，已有环境可通过脚本附带 Editor 或 Player 启动命令覆盖。适用平台和详细步骤见《梅卡曼德现场联调操作.md》。
+
+### 2026-12-09 梅卡曼德现场对位运动与 V4 交接
+
+- 现场参数文件 field-commissioning.json 新增 mecheye 节。旧配置经“现场联调 / 参数 → 显示视觉参数”补入编辑框。单次运动由实物预览内“拍摄三帧 → 确认目标并保存 → 执行视觉对位”发起。拍摄、框选或保存本身均不下发运动。交付目录作为只读输入。
+- TCP、相机参数组、手眼、目标几何、逼近距离、运动上限和流程开关可在现场配置。坐标计算以 User 0 为基座，扳手默认 Tool 4，V4 另用顶层 toolNumber。非零工作 User 通过控制器正逆解换算后在基座复核。复拍建议为 Tool 0，不能提交为扳手运动目标。初始运动授权关闭。
+- FieldCommissioningPanel 和 DobotController 负责真实运动权限。运动前复核会话、目标、三帧位姿、拍摄时间、机器人连接、静止区间、基座及 TCP 位姿、逆解/正解、行程和六轴限位。用现有关节运动、反馈确认与停止链执行，Python 仅请求位姿。useInPlannedRun 显式启用计划内视觉，当前目标粗定位到位后等待测量，实测对位到位后再等人工确认放行 V4。可选原段反向返回只从已验证的对位末点起步。
+- 测量和日志分别在 Application.persistentDataPath 的 MechEyeMeasurements、MechEyeDiagnostics。运动报告在 CommissioningReports；视觉日志名和报告内 VISION_CAPTURE/VISION_IK 的 session 可关联。参数、步骤与排查入口见主工程《梅卡曼德现场联调操作.md》。
+
+### 2026-12-09 实物模式新增梅卡曼德现场测量
+
+- RunScene 的实物模式从“视觉预览 → 梅卡曼德现场测量”进入。MechEyeReplayPanel 在用户点击“拍摄三帧”后才发起采集。选框按三帧逐一检查候选中心、有效深度和相机坐标的最大两两距离（上限 2 mm）。操作员核对黄色点后手动保存。结果按工艺目标和拍摄批次绑定，更换目标需重拍。
+- mecheye_replay_server.py 以 --live 启动时由 mecheye_live_measurement.py 调原厂 SDK 和交付模型。相机默认地址 192.168.192.10、参数组 11，可通过 MECHEYE_CAMERA_IP 和 MECHEYE_USER_SET 配置。MECHEYE_HAND_EYE 可指定相机到法兰的标定文件，默认使用交付 JSON。Editor 优先选 MECHEYE_LIVE_PYTHON 指定的解释器，其次选 ExternalCode/.mecheye-live-env。本机现场和离线环境独立，跨机部署需配置解释器和 SDK。
+- Python 通过 Unity 当前回环网关的 vision_pose 在每帧采集前后读取 User 0 下的 Tool 0 法兰、Tool 4 位姿。静止且反馈新鲜、整批状态连续、标定可用时才生成基座和工具系点位，单位均为 mm。条件不足时显示原因，允许保存仅相机系记录。此入口仅测量，和作业启动、运动指令独立。
+- 输入已知基座参考点可记录各轴残差与三维误差。Unity 将含拍摄时间、位姿、手眼文件摘要、三帧观测和参考值的 JSON 保存在 Application.persistentDataPath/MechEyeMeasurements。检测置信度和帧间波动不能用作绝对精度指标，现场精度需独立基准验证。
+
+### 2026-12-09 梅卡曼德第一阶段已接入运行页
+
+- RunScene 工具栏“视觉预览”在仿真页直接打开离线样本，在实物页可选离线回放或原 RealSense 预览。VisionImageReceiver 创建 MechEyeReplayPanel。回放按 MissionController.mission.targets 的对象身份和样本绑定 ROI，跟随任务索引变化；无工艺目标时使用练习编号。
+- ExternalCode/mecheye_replay_server.py 仅读取交付目录下五组离线数据，明确调用 MechEyeOffline、ObjectDetector 和梅卡曼德根目录 best.pt（按 SHA-256 校验），无机器人位姿输入。Python 进程每次会话用独立回环端口；/status、/result、/latest.jpg 受会话校验，结果附样本和目标编号。缓存按离线样本复用识别结果，框选坐标按原图左上角、相机 XYZ 按 mm。无目标、无深度、并列候选或断开不会显示有效坐标。
+- 本机 Editor 使用主工程 ExternalCode/.mecheye-env；也可用 MECHEYE_PYTHON 指向该机的 Python。此次环境使用 CPU PyTorch 和权重记录的 ultralytics 8.4.183。Win64/Linux64 构建后置复制回放服务、模型、三份检测依赖模块及五组三件套；解释器及推理环境在目标机准备。第一阶段是离线测量，实机/标定/精调尚待后续。
+
+### 2026-12-09 梅卡曼德视觉源码已交付，尚处方案阶段
+
+- 主工程 ExternalCode/TCP-IP-Python-V4-feature-v4-optimization/梅卡曼德 是 Word 指定版本。mecheye_camera.py 负责真机和离线采集，object_detector.py 提供无窗口检测及扳手目标计算。multiple target.py 实际导入 standalone，按人工框选顺序处理并直控设备，其目标沿用当前 Tool 4 姿态；检测模块的 wrench_target 才按几何推算扳手朝向，失败时可给 Tool 0 复拍建议。
+- 手眼 JSON 是相机到法兰的外参，平移为米。视觉对位假定 Tool 4，V4 接触设置默认工具号 1，现场需核对各 TCP 和作业轴。包内五组 RGB/深度/PLY 已通过离线读取，现有结果样例含模拟机器人位姿。该交付尚未成为正式运行依赖，真实半自动入口和 V4 工序仍以当前实现为准。
+
+### 2026-11-30 Windows x64 STP 随包运行
+
+- CadImportBuildPostprocessor 校验并复制 .runtime/windows-x86_64/bundle，zip/安装包由 setup_runtime.py --bundle-windows（可选 --archive-dir）在构建端用固定 SHA 准备。保留 Python 3.11.9 嵌入版和 OCP7.7.0 CPython3.11 Windows DLL 的许可证；本机 bundle 已准备且忽略 Git。CadModelConverter 选择显式 CAD_IMPORT_PYTHON 或包内 Python，手动环境和 Linux 原路径仍可用。
+- 已实际 Win64 导出、Wine 执行产物 worker 成功，真实 STP 中文路径、306/306 面、32,215 三角。原 Unity 导入回归45项通过；父目录 Windows-STP-20261130.zip 为完整 Windows 测试包。实际 Windows GUI 与用户原模型待验，无 Inspector 新字段。旧记录的需目标机另装 Python、Windows 缺依赖仍继续构建只适用于旧代码。
+
+### 2026-11-30 Windows STP 失败：优先查独立转换环境，尚未定位唯一根因
+
+- 用户报告旧Windows包可导GLB，新包STP失败，新包GLB/完整错误待确认。源ExternalCode/CadImport/.runtime当前只有linux-x86_64；构建脚本缺windows-x86_64只警告，不阻止Player生成，也不嵌Python。故如果包/目标机没有另备环境，导出成功仍会STP失败；尚未拿到用户实际包/日志，本轮不修改运行代码。
+- STP额外调用CadModelConverter→Python/OCP7.7.0→GLB，GLB直读。检查顺序：包内step_to_glb.py/Windows运行依赖→CAD_IMPORT_PYTHON或python-path.txt/默认python→Python/OCP位数版本/加载→实际STP及路径。历史Windows验证只是资源staging，不是转换执行通过；下一步取“STP转换失败”完整日志和新版GLB结果，无新Inspector操作。
+
+### 2026-11-27 STP/STEP已进入正式导入流程
+
+- ModelImport.PrepareModel对STP/STEP按需调用新CadModelConverter/ExternalCode/CadImport/step_to_glb.py，后台生成GLB后复用原glTFast/预览/保存。SceneEdit、JointEdit支持大小写STP/STEP，原名写既有Glb.FileName，Files中的相对Glb.FilePath仍为GLB；无XML迁移/新Inspector字段。两页BasePanel/Panel/FormPanel/UploadBox/UploadHint文字运行时更新，KDialog多后缀分隔已适配，场景/Prefab未改。
+- 新选择/退出/销毁取消自身worker，revision拒绝迟到结果，失败保留旧预览、解开加载状态；原GLB完全绕过CAD依赖。纯C#后台不操作Unity/设备；基本读取和非空网格检查，PMI/历史不挡显示，部分面未网格化告警。毫米→米、显式Z-up→Y-up、零旋转外根策略保持。
+- 本机独立OCP7.7.0官方wheel已SHA核对并离线安装到ExternalCode/CadImport/.runtime/linux-x86_64（忽略Git），不依赖/tmp或修改设备Python。setup_runtime.py供64位Python3.8～3.11一次性准备，CAD_IMPORT_PYTHON可单独指定解释器。新CadImportBuildPostprocessor复制目标平台对应脚本/依赖，Windows不混Linux库，不内嵌Python；缺CAD组件不阻断其他功能/整个构建。
+- 隔离Unity编译实际运行源/构建脚本，最终45项实际生产协程/两页保存/XML重开/格式提示/失败取消及无Python的GLB回归通过、进程0；Linux实际资源复制后worker运行、Windows脚本隔离检查通过。证据/tmp/wulaoshi-step-integration-20261127，结果/验证源码tests/CadImportFixtures，部署说明ExternalCode/CadImport/README.md。无需Inspector操作；Editor手验外观/交互/保存重开/碰撞、老师STP/大装配及Windows仍待验，原生CATPart/CATProduct未接入。
+
+### 2026-11-27 最新澄清：CATIA是模型来源，允许STP；真实STP验证通过
+
+- 用户并不要求CATIA展示或必须独立原生输入，允许对方从CATIA导出STP；本条覆盖下方“强调原生”的过强解释。先尝试原生转GLB候选，CAD Exchanger尚未取得所需评估包/许可，未运行该SDK，不能宣称技术失败或通过。
+- 新试验用真实公开NIST FTC07 STP实际转GLB，1实体/306面全部网格化、32215三角形；同Unity2022.3.62f2c1/glTFast6.14.1隔离54项通过、正常退出0，包含实际预览重置/尺寸/MeshCollider/Files复制/XML相对路径重开/中文路径。测试GLB、探针及结果在tests/CadImportFixtures/step-glb-validation，完整证据/tmp/wulaoshi-real-step-20261127。
+- 源文件声明英寸，OCCT读取毫米、GLB米；明确Z-up→Y-up并保持零旋转外根。曲线/标注范围不与网格包围盒混比；PMI/参数历史不要求显示前完整恢复。不是本机CATIA导出或老师实际模型、不是完整GUI/Windows验收，正式STP入口未实施，运行源码/资源/设置不变。可手动导入测试GLB检查外观/交互/保存重开，无新Inspector字段；接入仍按需转换，不阻断GLB。
+
+### 2026-11-27 Windows 最新要求：原软件运行，撤销功能扩展
+
+- 本机Unity2022.3.62f2c1的PlaybackEngines当前仅LinuxStandaloneSupport，未见Windows模块；先补对应支持再尝试Windows64 Build，不必先改业务代码。尚未安装/构建。后处理仍只Linux，Windows外部脚本/配置/字体和配套项目Data/Files需核对，完整输出须目标机实测；Linux上不能用Build And Run当Windows验证。
+- 用户明确不新增功能，只使现有软件在Windows运行，功能/页面/操作保持既有设计。此前REVIEW_BUILD/审阅开关、设备/Python入口禁用、新提示、专用窗口和示例功能建议已撤销；不能因老师审阅用途再引入一种软件模式。
+- 后续仅Windows x64构建、已有DLL/资源完整性、路径/解释器/文件调用的必要兼容修复及原功能实测，按实际构建/运行阻碍最小修改。本次仅纠正记忆，尚未改运行代码或生成Windows包。
+
+### 2026-11-27 用户强调原生 CATIA 直接输入
+
+- 需求按直接选择CATPart/CATProduct落实，优先评估原生解析SDK；不再将用户手工导出STEP作为默认交互。SDK读取原生→网格化→自动缓存GLB→现有Unity链路可实现直接原生文件输入，内部转换不等于要求用户预转换。
+- glTFast不能直接读CATIA，cadmpeg0.6.12在已存两个样例失败不表示其他原生SDK不可行。已有公开原件可立即用于后续SDK评估；具体版本、装配引用、部署/分发授权未验，尚未选型/取得SDK或接入代码。本条优先于下方人工导出建议，无Inspector变化。
+
+### 2026-11-27 原生CATIA后续路线为建议，尚未选型实施
+
+- 优先考虑已有Windows CATIA＋有效STEP导出：先人工导出真实样例测通，再用COM/pycatia自动化；该方式依赖CATIA本体和许可，不是Linux独立原生解析。学校可用环境尚未确认。
+- 若终端不装CATIA也须原生导入，评估成熟转换SDK，先用已存公开样例试用/验完整性再确定部署/交付条件。没有申请许可/采购/安装或改入口；预转换与依赖CATIA自动化不能称独立原生支持。后续转换按用户所选CAD动作调用，不全局阻断原GLB或普通审阅。
+
+### 2026-11-27 已有公开CATPart原件，本次原生转换未通过
+
+- 自行下载的板件CATPart（MIT）和NIST FTC07 CATPart/对应STEP已保存tests/CadImportFixtures/native，含许可/来源/SHA；后续可直接复测，不应继续以缺公共模型为阻碍。见CATIA_NATIVE_TEST_2026-11-27.md，证据/tmp/wulaoshi-catia-native-20261127。
+- 官方cadmpeg0.6.12默认转换退出0，但OCP读取板件为20边/0面/0实体，NIST为22面/0实体（公开对应STEP306面/1实体）。板件转换GLB264字节，Unity加载/实例化true但0网格/顶点，IMPORT_NOT_USABLE；现glTFast不能直接解析CATPart。前87/110项中间验证不能当原生成功。
+- 无主工程运行代码/依赖/场景/设置变化，工具glibc2.35仅/tmp私有运行，系统2.31不变。下步换完整转换器/SDK并用现有原件验实际网格/完整性/单位/方向，再接入口；CATProduct、Windows未测，无Inspector变更、Play或设备操作。
+
+## 公司名称约定（2026-11-27，用户明确更正）
+
+- 本项目公司名称统一使用“XX公司”。所有记忆、后续回复、文档封面及图表均采用该名称；参考材料中的单位名称不作为本项目公司名称的依据。
+- 这是用户对既有称谓的明确更正，优先于此前历史记录中的单位表述；不从参考文件名或路径恢复旧称谓。
+
+
+### 2026-11-27 STEP 到 Unity 后半段实测完成，尚非 CATIA 原生支持
+
+- 临时OCP7.7.0/系统Python3.8的自建STEP单件/装配→GLB87项通过；独立同Unity2022.3.62f2c1/glTFast6.14.1及4份生产辅助/预览脚本110项通过、进程0。见CATIA_IMPORT_VALIDATION_2026-11-27.md，证据/tmp/wulaoshi-catia-validation-20261127。仅Linux、非Play/nographics，无设备/生产数据，主工程代码/资源/设置/依赖保持。
+- 生产ResetModelTransform清currentModel根旋转，直接旋转根的转换结果会丢轴向，反例已实测。最终临时GLB采用零旋转CadImportRoot包裹轴向修正层，重置后方向/尺寸保持；未来接入保留该层或等效烘焙。库默认mm→m正确但不调轴，重复实例位置/形状保留但mesh未复用，大装配性能待验。
+- 已测网格/材质/可创建Collider、真实Files复制/相对路径/XML重开/节点路径/中文路径；非完整管理/碰撞编辑或Windows验收。原生CATPart/CATProduct、真实CATIA版本/完整引用及SDK条件仍缺，无原生接口实施。可手动导入临时最终GLB手验外观，无Inspector变更；Windows记录保持，另验目标环境。
+
+### 2026-11-27 Windows 部署核对：已有原生库，尚未目标机验收
+
+- 2026-11-27细化清单仍未实施：推荐独立审阅构建标记/集中开关、设备/Python入口提示限制、Windows对话框缓冲与取消释放修正、审阅资源打包、独立窗口配置（当前1850×1015不可调整）。ConnectCommander789的“全流程验证（模拟）”依赖Python，不能与普通三维仿真混为免依赖；无Python审阅包建议限制该入口、保留普通仿真和页面审阅。网关OnEnable本机监听亦纳入开关。已有本机可解析的MuJoCo包路径不是老师Player运行必改项；Win64DLL/示例Data/Files/字体由构建端核对，尚无代码/Windows包变更。
+- 用户澄清 Windows 仅供老师审阅软件界面和操作流程、提出修改意见，不用于 Windows 开发。后续按完整 Windows x64 审阅运行包及示例数据准备，老师无需 Unity/Visual Studio 或真实设备/整套 Python 环境；设备页可看布局，实际设备功能另验。此次仅澄清用途，未开始构建审阅包，不将既有部署建议当作已完成适配。
+- Unity 为 2022.3.62f2c1，MuJoCo 本机包为 3.3.7，manifest/lock 仍是 Linux 绝对路径，源码迁移要修复。Assets/mujoco.dll 为 Windows x86_64、静态版本字符串 3.3.7；绑定头版本 337，Windows VHACD DLL 同在。已有 DLL 不代表插件平台/实际加载已验收；需保持库与绑定版本匹配。
+- ExternalRuntimeBuildPostprocessor 只接受 StandaloneLinux64，Windows 不会自动备齐 ExternalCode、compliance_config.json、可选 .pt 模型和字体。Servo/Vision/Field 默认 /usr/bin/python3，视觉可选环境默认 vision_env/bin/python；Windows 需要实际 python.exe，视觉可通过 VISION_PYTHON_EXECUTABLE 指定，但 Unity 启动器本身也须能启动解释器。
+- PathTool 和 FileDialogUtility 已有 Windows 分支。Data/Files 等应用目录数据要求可写，现场 JSON/报告/部分档案另在 persistentDataPath，不能只迁 exe。推荐纯仿真用户使用完整 Windows x64 Player，开发才装匹配 Editor；视觉与真机依赖按实际用途准备。本轮只分析/记忆，未改代码或生成、验证 Windows 包。
+
+### 2026-11-27 CATIA 模型导入尚处方案阶段
+
+- 当前ModelImport基于glTFast 6.14.1，JointEdit/SceneEdit过滤与校验只接受GLB；保存复制生成文件进Files并记XML相对路径，碰撞侧数据依赖文件及节点层级。计划保留该链路，在导入前增加本机CAD转GLB环节，并同步两个入口、来源记录和转换结果持久化。
+- 原生CATPart/CATProduct可评估商业SDK（Unity Asset Transformer SDK/CAD Exchanger），具体CATIA版本、Linux兼容与发布许可待选型；若允许CATIA先导出STEP，可用离线STEP→GLB作为过渡，不能称原生直接支持。需求仍在澄清，无转换器安装/源码改动或真实CAD验证；缺转换依赖只影响CAD路径，原GLB功能保持可用。验收需覆盖单位/轴向/层级/实例位置/颜色/三角化精度和保存重开/碰撞/替换。
+- Git本地HEAD、集成分支、本地v1.12-test.20261127及同名origin跟踪分支已为3080449；前面“未提交”的教学条目是历史记录，本轮未做实时远端核验。
+
 ### 2026-11-27 当前集成版 GitHub 备份教学准备
 
 - 当前 integration/wulaoshi-ui-20261112，HEAD f22d6b4，新 UI/运行记录/底部按钮/设备快捷连接及 V4 移植尚未提交；GitHub 尚无同名集成分支，release/software-v1.0 仍为旧备份。
